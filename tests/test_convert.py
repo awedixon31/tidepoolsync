@@ -77,6 +77,40 @@ class CgmTests(unittest.TestCase):
         self.assertIn("smbg:s", out.treatments)
 
 
+class AppleHealthCopyTests(unittest.TestCase):
+    HK = {"name": "com.apple.HealthKit", "type": "service"}
+    PUMP = {"name": "com.dekaresearch.twiist", "type": "device"}
+
+    def test_copies_of_pump_data_are_dropped(self):
+        out = conv([
+            {"id": "b", "type": "bolus", "subType": "normal", "normal": 6.88, "time": "2026-03-27T15:50:16Z",
+             "origin": self.PUMP},
+            {"id": "bh", "type": "bolus", "subType": "normal", "normal": 6.88, "time": "2026-03-27T15:50:15Z",
+             "origin": self.HK},
+            {"id": "f", "type": "food", "nutrition": {"carbohydrate": {"net": 30}, "estimatedAbsorptionDuration": 1800},
+             "time": "2026-03-27T15:50:09Z", "origin": self.PUMP},
+            {"id": "fh", "type": "food", "nutrition": {"carbohydrate": {"net": 30}},
+             "time": "2026-03-27T15:50:08Z", "origin": self.HK},
+            {"id": "ba", "type": "basal", "deliveryType": "automated", "rate": 1, "duration": 300000,
+             "time": "2026-03-27T15:00:00Z", "origin": self.PUMP},
+            {"id": "bah", "type": "basal", "deliveryType": "temp", "rate": 1, "duration": 600000,
+             "time": "2026-03-27T15:00:00Z", "origin": self.HK},
+        ])
+        self.assertEqual(sorted(out.treatments), ["basal:ba", "bolus:b", "food:f"])
+        self.assertEqual(out.skipped["bolus/apple-health-copy"], 1)
+
+    def test_apple_health_only_data_is_kept(self):
+        out = conv([
+            {"id": "bh", "type": "bolus", "subType": "normal", "normal": 2, "time": "2026-03-27T15:50:15Z",
+             "origin": self.HK},
+            {"id": "b", "type": "bolus", "subType": "normal", "normal": 5, "time": "2026-03-27T15:50:16Z",
+             "origin": self.PUMP},
+            {"id": "fh", "type": "food", "nutrition": {"carbohydrate": {"net": 20}},
+             "time": "2026-03-27T18:00:00Z", "origin": self.HK},
+        ])
+        self.assertEqual(sorted(out.treatments), ["bolus:b", "bolus:bh", "food:fh"])
+
+
 class BolusTests(unittest.TestCase):
     def test_meal_bolus_from_wizard(self):
         out = conv([

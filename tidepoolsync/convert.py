@@ -149,6 +149,7 @@ class Converter:
 
         for items in by_type.values():
             items.sort(key=lambda x: x[0])
+        _drop_healthkit_copies(by_type, out)
 
         if "cgm" in self.features:
             self._cgm(by_type.get("cbg", []), out)
@@ -473,6 +474,68 @@ class Converter:
             out.treatments["ketone:%s" % (rec.get("id") or doc["created_at"])] = doc
 
 
+HEALTHKIT = "com.apple.HealthKit"
+
+
+def _from_healthkit(rec: dict) -> bool:
+    return (rec.get("origin") or {}).get("name") == HEALTHKIT
+
+
+def _amount(rec: dict) -> Optional[float]:
+    """The number that identifies a record of this type, for spotting copies."""
+    t = rec.get("type")
+    if t in ("cbg", "smbg"):
+        v = _num(rec.get("value"))
+        return None if v is None else to_mgdl(v, rec.get("units"))
+    if t == "bolus":
+        return (_num(rec.get("normal")) or 0) + (_num(rec.get("extended")) or 0)
+    if t == "food":
+        return _num(((rec.get("nutrition") or {}).get("carbohydrate") or {}).get("net"))
+    if t == "insulin":
+        return _num((rec.get("dose") or {}).get("total"))
+    return None
+
+
+def _drop_healthkit_copies(by_type: Dict[str, List[Tuple[dt.datetime, dict]]], out: "Converted") -> None:
+    """Drop data Tidepool Mobile imported from Apple Health when the device also uploaded it directly.
+
+    Pump apps (twiist, Loop, ...) write their doses, carbs and glucose to Apple Health; if Tidepool
+    Mobile's Apple Health sync is on, Tidepool then holds everything twice.
+    """
+    for typ, items in by_type.items():
+        direct = [(t, rec) for t, rec in items if not _from_healthkit(rec)]
+        if not direct or len(direct) == len(items):
+            continue
+        if typ == "basal":
+            # Apple Health splits basal differently, so segments can't be paired up; the pump's own
+            # basal records already cover the whole period.
+            keep = direct
+        else:
+            index: Dict[int, List[float]] = {}
+            for t, rec in direct:
+                a = _amount(rec)
+                if a is not None:
+                    index.setdefault(int(t.timestamp()), []).append(a)
+            keep = []
+            for t, rec in items:
+                a = _amount(rec) if _from_healthkit(rec) else None
+                if a is not None and _matches(index, t, a, 120, 0.01 if typ != "cbg" else 1):
+                    continue
+                keep.append((t, rec))
+        dropped = len(items) - len(keep)
+        if dropped:
+            out.skipped["%s/apple-health-copy" % typ] = out.skipped.get("%s/apple-health-copy" % typ, 0) + dropped
+            by_type[typ] = keep
+
+
+def _matches(index: Dict[int, List[float]], t: dt.datetime, value: float, seconds: int, tolerance: float) -> bool:
+    sec = int(t.timestamp())
+    for s in range(sec - seconds, sec + seconds + 1):
+        if any(abs(v - value) < tolerance for v in index.get(s, ())):
+            return True
+    return False
+
+
 def _is_display_only(rec: dict) -> bool:
     """LoopKit marks CGM samples it writes to HealthKit as display-only."""
     payload = rec.get("payload")
@@ -483,11 +546,7 @@ def _is_display_only(rec: dict) -> bool:
 
 
 def _matches_cgm(cgm_by_second: Dict[int, List[float]], t: dt.datetime, mgdl: float) -> bool:
-    sec = int(t.timestamp())
-    for s in range(sec - 60, sec + 61):
-        if any(abs(v - mgdl) < 1 for v in cgm_by_second.get(s, ())):
-            return True
-    return False
+    return _matches(cgm_by_second, t, mgdl, 60, 1)
 
 
 def _direction_from_rate(mgdl_per_min: float) -> str:
