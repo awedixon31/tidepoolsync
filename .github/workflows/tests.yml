@@ -17,7 +17,18 @@ jobs:
         # oldest supported (pyproject requires-python) and what Heroku / Docker run
         python-version: ["3.9", "3.12"]
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 commit ids, which actions/checkout can't fetch yet,
+      # so check out by hand with a matching git repository.
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch --quiet --depth=1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          git log --oneline -1
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
