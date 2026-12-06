@@ -32,6 +32,7 @@ GROUPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...], bool]] = {
     "basal": ((), ("Temp Basal",), False),
     "overrides": ((), ("Temporary Override",), False),
     "events": ((), ("Insulin Change", "Site Change", "Suspend Pump", "Resume Pump", "Note"), False),
+    "activity": ((), ("Exercise",), False),
     "exercise": ((), ("Exercise",), False),
     "profile": ((), (), True),
     "profiles": ((), (), True),

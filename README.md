@@ -8,21 +8,31 @@ Written in Python (3.9+). The only dependency is `requests`. Based on ideas from
 
 ## What gets synced
 
-| Tidepool data | Nightscout |
-|---|---|
-| `cbg` (CGM) | `entries` of type `sgv`, with `direction` and `delta` (from the device's trend if present, otherwise calculated) |
-| `smbg` (fingersticks) | `entries` of type `mbg`, plus a `BG Check` treatment |
-| `bolus` + `wizard` | `Meal Bolus` (with carbs and BG from the bolus calculator), `Correction Bolus`, or `Combo Bolus` for extended/dual-wave boluses. Automated boluses are flagged `automatic`, interrupted boluses are noted |
-| `wizard` with no bolus | `Carb Correction` |
-| `food` | `Carb Correction` (with fat, protein and absorption time if present) |
-| `basal` | `Temp Basal` for every scheduled, temp, automated and suspended segment |
-| `insulin` (pens, injections) | `Correction Bolus` |
-| `deviceEvent` | `reservoirChange` → `Insulin Change`, cannula prime → `Site Change`, suspend/resume → `Suspend Pump` / `Resume Pump`, `pumpSettingsOverride` (exercise, sleep, presets) → `Temporary Override`, calibration → `BG Check`, alarms → `Note` |
-| `physicalActivity` | `Exercise` |
-| `bloodKetone` | `Note` |
-| `pumpSettings` | Nightscout profile (all basal schedules, carb ratios, ISF, targets, DIA). A new profile is only created when the settings actually change |
+Each kind of Tidepool data, what it becomes in Nightscout, the `SYNC_FEATURES` name that
+[turns it off](#configuration), and the [`--wipe`](#undoing-a-sync) name that deletes it again.
 
-Glucose is converted from Tidepool's mmol/L to mg/dL. Profiles use your Nightscout site's display units.
+| Tidepool data | Shows up in Nightscout as | `SYNC_FEATURES` | `--wipe` |
+|---|---|---|---|
+| CGM readings (`cbg`) | The glucose line: `sgv` entries, with `direction` and `delta` from the device's trend (or calculated) | `cgm` | `cgm` |
+| Fingersticks (`smbg`) | A red calibration dot (`mbg` entry) and a `BG Check` treatment. CGM readings that came back into Tidepool through Apple Health as fingersticks are recognised and skipped | `bg` | `bg` |
+| CGM calibrations | `BG Check`, noted "CGM calibration" | `events` | `bg` |
+| Boluses (`bolus` + `wizard`) | `Meal Bolus` (with carbs and BG from the bolus calculator), `Correction Bolus`, or `Combo Bolus` for extended/dual-wave. Automated boluses are flagged `automatic`, interrupted ones are noted | `bolus` | `bolus` |
+| Bolus calculator with carbs but no bolus | `Carb Correction` | `bolus` | `carbs` |
+| Food (`food`) | `Carb Correction`, with fat, protein and absorption time if present | `carbs` | `carbs` |
+| Basal (`basal`) | `Temp Basal` for every scheduled, temp, automated and suspended segment | `basal` | `basal` |
+| Pen and injection insulin (`insulin`) | `Correction Bolus`, noted "Injection" | `insulin` | `bolus` (removes pump correction boluses too) |
+| Reservoir change | `Insulin Change` | `events` | `events` |
+| Cannula prime / tubing prime | `Site Change` / `Note` | `events` | `events` |
+| Pump suspended / resumed | `Suspend Pump` / `Resume Pump` | `events` | `events` |
+| Pump alarms | `Note` | `events` | `events` |
+| Overrides and presets (exercise, sleep, ...) | `Temporary Override` | `events` | `overrides` |
+| Exercise (`physicalActivity`) | `Exercise` | `activity` | `activity` |
+| Blood ketones (`bloodKetone`) | `Note` | `ketones` | `events` (shares `Note` with alarms) |
+| Pump settings (`pumpSettings`) | A Nightscout profile: basal schedules, carb ratios, ISF, targets, DIA. A new one is only made when the settings change | `profile` | `profiles` |
+
+Glucose is converted from Tidepool's mmol/L to mg/dL. Profiles use your Nightscout site's display
+units. Everything is marked as coming from `tidepoolsync` (the `ENTERED_BY` setting), which is how
+`--wipe` tells it apart from your other apps' data.
 
 ## Deploy to Heroku
 
@@ -134,38 +144,56 @@ continues from the last one by itself. You have two ways to backfill:
 
 ### Undoing a sync
 
-If a sync put something in Nightscout you don't want, wipe it and sync again:
+`--wipe` deletes what tidepoolsync uploaded to Nightscout, so you can clean up and sync again. It
+first lists what it found, counted by type, and only deletes after you type `delete`.
+
+**Commands**
 
 ```sh
-./run.sh --wipe --dry-run                                # show what would be deleted
-./run.sh --wipe                                          # delete everything tidepoolsync uploaded
-./run.sh --wipe --since 2026-02-20 --until 2026-02-23    # only that period (UTC)
-./run.sh --wipe bg                                       # only fingersticks / BG Checks
-./run.sh --wipe "basal, Site Change" --since 2026-02-20  # several kinds, from a date
-heroku run --app your-app-name -- python -m tidepoolsync --wipe --yes
+./run.sh --wipe --dry-run                          # list everything tidepoolsync uploaded, delete nothing
+./run.sh --wipe                                    # delete everything tidepoolsync uploaded
+./run.sh --wipe bg                                 # delete only fingersticks and BG Checks
+./run.sh --wipe "basal, Site Change"               # several kinds at once (quotes needed for spaces)
+./run.sh --wipe --since 2026-02-20                 # everything from that date on (UTC)
+./run.sh --wipe cgm --since 2026-02-20 --until 2026-02-23   # one kind, one period
+./run.sh --wipe bg --yes                           # skip the "type delete" question
 ```
 
-`WHAT` is a comma separated list of any of these (put it in quotes if it has spaces):
+On Heroku there's no keyboard to answer the question, so add `--yes` (try `--dry-run` first):
+
+```sh
+heroku run --app your-app-name -- python -m tidepoolsync --wipe bg --dry-run
+heroku run --app your-app-name -- python -m tidepoolsync --wipe bg --yes
+```
+
+**What you can wipe**
+
+Give one name or several separated by commas. Leave it out to delete everything.
 
 | Name | Deletes |
 |---|---|
-| `all` (default) | Everything below, plus profiles |
+| `all` (default) | Everything in this table |
 | `cgm` | CGM readings (`sgv` entries) |
-| `bg` | Fingersticks: `mbg` entries and `BG Check` treatments |
-| `bolus` | `Meal Bolus`, `Correction Bolus` (includes pen injections), `Combo Bolus` |
+| `bg` | Fingersticks and calibrations: `mbg` entries and `BG Check` treatments |
+| `bolus` | `Meal Bolus`, `Correction Bolus` (pump and pen), `Combo Bolus` |
 | `carbs` | `Carb Correction` |
 | `basal` | `Temp Basal` |
 | `overrides` | `Temporary Override` |
-| `events` | `Insulin Change`, `Site Change`, `Suspend Pump`, `Resume Pump`, `Note` (alarms, ketones, tubing primes) |
-| `exercise` | `Exercise` |
-| `profiles` | Profiles created from your pump settings |
-| `entries` / `treatments` | All entries / all treatments |
-| any event type | That exact Nightscout event type, e.g. `Temp Basal` or `Site Change` (any capitalisation) |
+| `events` | `Insulin Change`, `Site Change`, `Suspend Pump`, `Resume Pump`, `Note` (alarms, tubing primes, ketones) |
+| `activity` (or `exercise`) | `Exercise` |
+| `profiles` | Profiles made from your pump settings |
+| `entries` | All entries (`cgm` + the `mbg` part of `bg`) |
+| `treatments` | All treatments |
+| An event type | Just that one, e.g. `"Temp Basal"`, `"Site Change"`, `"BG Check"`, `Note` (any capitalisation) |
 
-Only records tidepoolsync created are touched: entries whose `device`, and treatments and profiles
-whose `enteredBy`, is `ENTERED_BY` (default `tidepoolsync`). Data from Loop, xDrip, tconnectsync
-or anything else stays. The local state file is reset, so the next sync uploads that period again.
-Nightscout's report pages keep data they've already loaded, so reload them afterwards.
+The [What gets synced](#what-gets-synced) table shows which name covers each kind of data.
+
+**What it won't touch:** anything another app uploaded. Only entries whose `device`, and treatments
+and profiles whose `enteredBy`, is `ENTERED_BY` (default `tidepoolsync`) are deleted, so Loop,
+xDrip, tconnectsync and the rest stay.
+
+**After a wipe** the local state file is reset, so the next sync uploads that period again. Close
+and reopen any Nightscout report pages: they keep showing data they had already loaded.
 
 ## Configuration
 

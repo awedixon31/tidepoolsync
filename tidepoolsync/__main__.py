@@ -53,8 +53,8 @@ def main(argv=None) -> int:
     p.add_argument("--dry-run", action="store_true", help="fetch and convert, but do not write to Nightscout")
     p.add_argument("--wipe", nargs="?", const="all", metavar="WHAT",
                    help="delete what tidepoolsync uploaded to Nightscout, then exit. WHAT is a comma separated "
-                        "list (default all): cgm, bg, bolus, carbs, basal, overrides, events, exercise, "
-                        "profiles, entries, treatments, or an event type such as 'Temp Basal'. "
+                        "list (default all): cgm, bg, bolus, carbs, basal, overrides, events, "
+                        "activity, profiles, entries, treatments, or an event type such as 'Temp Basal'. "
                         "Limit the dates with --since/--until")
     p.add_argument("--yes", action="store_true", help="with --wipe: don't ask for confirmation")
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
