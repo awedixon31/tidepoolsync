@@ -59,6 +59,31 @@ class NightscoutClient:
     def upload_profile(self, doc: dict) -> None:
         self._request("POST", "api/v1/profile", json=doc)
 
+    # Bulk lookup / removal, used by --wipe. `query` holds Nightscout find[...] parameters.
+
+    def find_entries(self, query: dict) -> List[dict]:
+        return self._request("GET", "api/v1/entries.json", params=dict(query, count=10_000_000)).json()
+
+    def find_treatments(self, query: dict) -> List[dict]:
+        return self._request("GET", "api/v1/treatments.json", params=dict(query, count=10_000_000)).json()
+
+    def delete_entries(self, query: dict) -> int:
+        return self._deleted(self._request("DELETE", "api/v1/entries", params=query))
+
+    def delete_treatments(self, query: dict) -> int:
+        return self._deleted(self._request("DELETE", "api/v1/treatments", params=query))
+
+    def delete_profile(self, profile_id: str) -> None:
+        self._request("DELETE", "api/v1/profile/%s" % profile_id)
+
+    @staticmethod
+    def _deleted(r: requests.Response) -> int:
+        try:
+            body = r.json()
+            return int(body.get("deletedCount", body.get("n", -1)))
+        except (ValueError, AttributeError, TypeError):
+            return -1
+
     def verify_auth(self) -> dict:
         """Return Nightscout's view of our credentials (canRead/canWrite on recent versions)."""
         return self._request("GET", "api/v1/verifyauth").json()

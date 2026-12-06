@@ -18,6 +18,7 @@ from .nightscout import NightscoutClient
 from .setup import check, interactive_setup
 from .sync import Syncer, utcnow
 from .tidepool import TidepoolClient
+from .wipe import Wiper
 
 log = logging.getLogger("tidepoolsync")
 
@@ -34,6 +35,13 @@ def _date(value: str) -> dt.datetime:
         raise argparse.ArgumentTypeError("not a date: %r (use YYYY-MM-DD or ISO 8601)" % value)
 
 
+def _confirm_wipe(summary: str) -> bool:
+    if not sys.stdin.isatty():
+        print("Not running interactively: add --yes to confirm the wipe.")
+        return False
+    return input("Type 'delete' to remove all of the above: ").strip().lower() == "delete"
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="tidepoolsync", description="Sync Tidepool data to Nightscout.")
     p.add_argument("--since", type=_date, help="sync data from this date (YYYY-MM-DD or ISO 8601, UTC)")
@@ -43,6 +51,9 @@ def main(argv=None) -> int:
     p.add_argument("--setup", action="store_true", help="interactively create .env, then check the connection")
     p.add_argument("--check", action="store_true", help="test the Tidepool and Nightscout logins, then exit")
     p.add_argument("--dry-run", action="store_true", help="fetch and convert, but do not write to Nightscout")
+    p.add_argument("--wipe", action="store_true",
+                   help="delete everything tidepoolsync uploaded to Nightscout (limit with --since/--until), then exit")
+    p.add_argument("--yes", action="store_true", help="with --wipe: don't ask for confirmation")
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     p.add_argument("--version", action="version", version="%(prog)s " + __version__)
     args = p.parse_args(argv)
@@ -59,6 +70,16 @@ def main(argv=None) -> int:
         if ok and args.setup:
             print("\nAll set. Start syncing with:  tidepoolsync --loop   (or --all to backfill history first)")
         return 0 if ok else 1
+    if args.wipe:
+        if args.loop or args.all:
+            p.error("--wipe can't be combined with --loop or --all")
+        if args.since and args.until and args.since >= args.until:
+            p.error("--since must be before --until")
+        nightscout = NightscoutClient(config.ns_url, config.ns_api_secret, config.ns_token,
+                                      verify=not config.ns_skip_tls_verify)
+        confirm = None if args.yes else _confirm_wipe
+        Wiper(config, nightscout).run(args.since, args.until, dry_run=args.dry_run, confirm=confirm)
+        return 0
     tidepool = TidepoolClient(config.tidepool_url, config.tidepool_email, config.tidepool_password,
                               config.tidepool_user_id)
     nightscout = NightscoutClient(config.ns_url, config.ns_api_secret, config.ns_token,

@@ -112,6 +112,8 @@ syncs once and exits.
 | `--dry-run` | Fetch and convert, but write nothing to Nightscout. Logs the first few records it would upload |
 | `--setup` | Ask for your Tidepool and Nightscout details, save them to `.env`, then run `--check` |
 | `--check` | Test the Tidepool login and that your Nightscout credentials can write data, then exit |
+| `--wipe` | Delete everything tidepoolsync uploaded to Nightscout (CGM entries, treatments, profiles), then exit. Limit it with `--since`/`--until`. Shows what it found and asks you to type `delete` first. See [Undoing a sync](#undoing-a-sync) |
+| `--yes` | With `--wipe`: skip the confirmation (needed on Heroku, where there's no keyboard) |
 | `-v`, `--verbose` | Debug logging, including which Tidepool records were skipped and why |
 | `--version` | Print the version |
 | `-h`, `--help` | List the options |
@@ -129,6 +131,22 @@ continues from the last one by itself. You have two ways to backfill:
 - Run `--all` (or `--since DATE`) any time, for example after you've already been syncing for a
   while. It's safe to run more than once: anything already in Nightscout is overwritten, not
   duplicated.
+
+### Undoing a sync
+
+If a sync put something in Nightscout you don't want, wipe it and sync again:
+
+```sh
+./run.sh --wipe --dry-run                                # show what would be deleted
+./run.sh --wipe                                          # delete everything tidepoolsync uploaded
+./run.sh --wipe --since 2026-02-20 --until 2026-02-23    # only that period (UTC)
+heroku run --app your-app-name -- python -m tidepoolsync --wipe --yes
+```
+
+Only records tidepoolsync created are touched: entries whose `device`, and treatments and profiles
+whose `enteredBy`, is `ENTERED_BY` (default `tidepoolsync`). Data from Loop, xDrip, tconnectsync
+or anything else stays. The local state file is reset, so the next sync uploads that period again.
+Nightscout's report pages keep data they've already loaded, so reload them afterwards.
 
 ## Configuration
 

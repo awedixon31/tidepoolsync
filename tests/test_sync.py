@@ -77,6 +77,7 @@ class FakeServer:
                 elif path == "/ns/api/v1/treatments":
                     outer.treatments.extend(docs)
                 elif path == "/ns/api/v1/profile":
+                    docs.setdefault("_id", "p%d" % len(outer.profiles))
                     outer.profiles.append(docs)
                 return self._send(200, docs)
 
@@ -99,17 +100,46 @@ class FakeServer:
                     return self._send(200, {"message": {"canRead": True, "canWrite": self._ns_authed()}})
                 if u.path == "/ns/api/v1/entries.json":
                     assert "find[date][$gte]" in q, q
-                    mine = [e for e in outer.entries if e.get("device") == q["find[device]"][0]]
-                    return self._send(200, sorted(mine, key=lambda e: -e["date"])[:1])
+                    mine = outer.match_entries(q)
+                    return self._send(200, sorted(mine, key=lambda e: -e["date"])[:int(q["count"][0])])
                 if u.path == "/ns/api/v1/treatments.json":
                     assert "find[created_at][$gte]" in q, q
-                    mine = [t for t in outer.treatments if t.get("enteredBy") == q["find[enteredBy]"][0]]
-                    return self._send(200, sorted(mine, key=lambda t: t["created_at"], reverse=True)[:1])
+                    mine = outer.match_treatments(q)
+                    return self._send(200, sorted(mine, key=lambda t: t["created_at"],
+                                                  reverse=True)[:int(q["count"][0])])
                 return self._send(404, {})
+
+            def do_DELETE(self):
+                u = urlparse(self.path)
+                q = parse_qs(u.query)
+                if not self._ns_authed():
+                    return self._send(401, {})
+                if u.path == "/ns/api/v1/entries":
+                    gone = outer.match_entries(q)
+                    outer.entries = [e for e in outer.entries if e not in gone]
+                elif u.path == "/ns/api/v1/treatments":
+                    gone = outer.match_treatments(q)
+                    outer.treatments = [t for t in outer.treatments if t not in gone]
+                elif u.path.startswith("/ns/api/v1/profile/"):
+                    pid = u.path.rsplit("/", 1)[1]
+                    gone = [p for p in outer.profiles if p.get("_id") == pid]
+                    outer.profiles = [p for p in outer.profiles if p not in gone]
+                else:
+                    return self._send(404, {})
+                return self._send(200, {"acknowledged": True, "deletedCount": len(gone), "n": len(gone)})
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = "http://127.0.0.1:%d/" % self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def match_entries(self, q):
+        lo, hi = int(q["find[date][$gte]"][0]), int(q.get("find[date][$lt]", [2 ** 62])[0])
+        return [e for e in self.entries if e.get("device") == q["find[device]"][0] and lo <= e["date"] < hi]
+
+    def match_treatments(self, q):
+        lo, hi = q["find[created_at][$gte]"][0], q.get("find[created_at][$lt]", ["9999"])[0]
+        return [t for t in self.treatments
+                if t.get("enteredBy") == q["find[enteredBy]"][0] and lo <= t["created_at"] < hi]
 
     def close(self):
         self.httpd.shutdown()
@@ -188,6 +218,34 @@ class SyncTests(unittest.TestCase):
         self.syncer(dry_run=True).run(start, start + dt.timedelta(days=6))
         self.assertEqual((self.server.entries, self.server.treatments, self.server.profiles), ([], [], []))
         self.assertFalse(os.path.exists(self.config.state_file))
+
+
+    def test_wipe(self):
+        from tidepoolsync.wipe import Wiper
+        start = dt.datetime(2024, 3, 1, tzinfo=dt.timezone.utc)
+        self.syncer().run(start, dt.datetime(2024, 3, 6, tzinfo=dt.timezone.utc))
+        # someone else's data must survive
+        self.server.entries.append({"type": "sgv", "sgv": 99, "date": 1709294400000, "device": "xDrip"})
+        self.server.treatments.append({"eventType": "BG Check", "created_at": "2024-03-01T12:00:00.000Z",
+                                       "enteredBy": "Loop"})
+        ns = NightscoutClient(self.config.ns_url, api_secret=SECRET)
+        wiper = Wiper(self.config, ns)
+
+        # dry run and a refused confirmation change nothing
+        wiper.run(dry_run=True)
+        wiper.run(confirm=lambda summary: False)
+        self.assertEqual((len(self.server.entries), len(self.server.treatments), len(self.server.profiles)), (4, 3, 1))
+
+        # a date range only touches that range
+        n = wiper.run(dt.datetime(2024, 3, 5, tzinfo=dt.timezone.utc), None, confirm=lambda s: True)
+        self.assertEqual(n, {"entries": 1, "treatments": 0, "profiles": 0})
+        self.assertFalse(os.path.exists(self.config.state_file))
+
+        n = wiper.run(confirm=lambda s: True)
+        self.assertEqual(n, {"entries": 2, "treatments": 2, "profiles": 1})
+        self.assertEqual([e["device"] for e in self.server.entries], ["xDrip"])
+        self.assertEqual([t["enteredBy"] for t in self.server.treatments], ["Loop"])
+        self.assertEqual(self.server.profiles, [])
 
 
 if __name__ == "__main__":
