@@ -11,6 +11,9 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # Official Python images still exist for versions GitHub's runners no longer ship (3.9 is
+    # end-of-life but is what macOS's built-in python3 is), and include git for the checkout below.
+    container: python:${{ matrix.python-version }}
     strategy:
       fail-fast: false
       matrix:
@@ -23,15 +26,12 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
+          git config --global --add safe.directory "$PWD"
           git init --quiet --object-format=sha256 .
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           git -c http.extraheader="$auth" fetch --quiet --depth=1 origin "$GITHUB_REF"
           git checkout --quiet --detach FETCH_HEAD
           git log --oneline -1
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
-      - run: pip install -e .
+      - run: python --version && pip install --quiet -e .
       - run: python -m unittest discover -s tests -v
