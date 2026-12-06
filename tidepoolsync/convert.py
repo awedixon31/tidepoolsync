@@ -153,7 +153,7 @@ class Converter:
         if "cgm" in self.features:
             self._cgm(by_type.get("cbg", []), out)
         if "bg" in self.features:
-            self._smbg(by_type.get("smbg", []), out)
+            self._smbg(by_type.get("smbg", []), by_type.get("cbg", []), out)
         if "bolus" in self.features:
             self._boluses(by_type.get("bolus", []), by_type.get("wizard", []), out)
         if "carbs" in self.features:
@@ -197,13 +197,24 @@ class Converter:
 
     # Fingersticks ------------------------------------------------------
 
-    def _smbg(self, items: List[Tuple[dt.datetime, dict]], out: Converted) -> None:
+    def _smbg(self, items: List[Tuple[dt.datetime, dict]], cgm: List[Tuple[dt.datetime, dict]],
+              out: Converted) -> None:
+        # Apps that write CGM readings to Apple Health (twiist, Loop, ...) get them re-imported into
+        # Tidepool as smbg by Tidepool Mobile. Those are copies of cbg records, not fingersticks.
+        cgm_by_second: Dict[int, List[float]] = {}
+        for ct, crec in cgm:
+            v = _num(crec.get("value"))
+            if v is not None:
+                cgm_by_second.setdefault(int(ct.timestamp()), []).append(to_mgdl(v, crec.get("units")))
         for t, rec in items:
             value = _num(rec.get("value"))
             if value is None:
                 out.skip("smbg")
                 continue
             mgdl = to_mgdl(value, rec.get("units"))
+            if _is_display_only(rec) or _matches_cgm(cgm_by_second, t, mgdl):
+                out.skip("smbg/cgm-copy")
+                continue
             key = rec.get("id") or ns_time(t)
             out.entries["mbg:%s" % key] = self._entry(rec, t, "mbg", mgdl)
             doc = self._base_treatment(rec, t, "BG Check")
@@ -460,6 +471,23 @@ class Converter:
             doc = self._base_treatment(rec, t, "Note")
             doc["notes"] = "Blood ketones: %.1f mmol/L" % value
             out.treatments["ketone:%s" % (rec.get("id") or doc["created_at"])] = doc
+
+
+def _is_display_only(rec: dict) -> bool:
+    """LoopKit marks CGM samples it writes to HealthKit as display-only."""
+    payload = rec.get("payload")
+    if not isinstance(payload, dict):
+        return False
+    return any(str(k).endswith("GlucoseIsDisplayOnly") and v not in (0, False, None, "0", "false")
+               for k, v in payload.items())
+
+
+def _matches_cgm(cgm_by_second: Dict[int, List[float]], t: dt.datetime, mgdl: float) -> bool:
+    sec = int(t.timestamp())
+    for s in range(sec - 60, sec + 61):
+        if any(abs(v - mgdl) < 1 for v in cgm_by_second.get(s, ())):
+            return True
+    return False
 
 
 def _direction_from_rate(mgdl_per_min: float) -> str:

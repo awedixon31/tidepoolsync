@@ -53,6 +53,30 @@ class CgmTests(unittest.TestCase):
                          ("BG Check", 180, "Finger", "mg/dl"))
 
 
+    def test_smbg_copy_of_cgm_is_skipped(self):
+        out = conv([
+            {"id": "c", "type": "cbg", "time": "2026-02-21T22:00:51Z", "value": 11.71208, "units": MMOL},
+            {"id": "s", "type": "smbg", "time": "2026-02-21T22:00:51Z", "value": 11.71208, "units": MMOL},
+        ])
+        self.assertIn("sgv:c", out.entries)
+        self.assertNotIn("mbg:s", out.entries)
+        self.assertEqual(out.treatments, {})
+        self.assertEqual(out.skipped.get("smbg/cgm-copy"), 1)
+
+    def test_smbg_display_only_flag_is_skipped(self):
+        out = conv([{"id": "s", "type": "smbg", "time": "2026-02-21T22:00:51Z", "value": 11.7, "units": MMOL,
+                     "payload": {"com.loopkit.GlucoseKit.HKMetadataKey.GlucoseIsDisplayOnly": 1}}])
+        self.assertEqual((out.entries, out.treatments), ({}, {}))
+
+    def test_real_fingerstick_near_cgm_is_kept(self):
+        out = conv([
+            {"id": "c", "type": "cbg", "time": "2024-03-01T12:00:00Z", "value": 150, "units": "mg/dL"},
+            {"id": "s", "type": "smbg", "time": "2024-03-01T12:00:30Z", "value": 180, "units": "mg/dL"},
+        ])
+        self.assertIn("mbg:s", out.entries)
+        self.assertIn("smbg:s", out.treatments)
+
+
 class BolusTests(unittest.TestCase):
     def test_meal_bolus_from_wizard(self):
         out = conv([
