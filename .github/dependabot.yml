@@ -1,0 +1,28 @@
+# Keeps dependencies up to date: Dependabot opens a pull request when a new version comes out.
+# https://docs.github.com/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+version: 2
+updates:
+  # Python packages (requirements.txt and pyproject.toml)
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Raise the minimum version in requirements.txt / pyproject.toml, so installs never pick up an
+    # older release with known problems.
+    versioning-strategy: "increase"
+    open-pull-requests-limit: 5
+    labels: ["dependencies"]
+
+  # Base image in the Dockerfile
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies"]
+
+  # Actions used in .github/workflows
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies"]

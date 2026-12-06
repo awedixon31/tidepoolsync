@@ -1,0 +1,43 @@
+name: Bug report
+description: Something is synced wrong, missing, duplicated, or the app crashes
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Before posting, remove personal information:** passwords, API secrets, tokens, your
+        Nightscout address, your Tidepool user id, and glucose or insulin values. Replace them with
+        `<redacted>`. Security problems go through [SECURITY.md](../blob/main/SECURITY.md), not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you saw in Nightscout (or the error), and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      description: The command or setup you used, e.g. `./run.sh --since 2026-03-01 --dry-run`.
+  - type: input
+    id: devices
+    attributes:
+      label: Pump, CGM and phone apps
+      description: e.g. twiist + Libre 3 Plus, Tidepool Mobile with Apple Health sync on
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it run?
+      options: [Heroku, Docker, My own computer, Other]
+  - type: input
+    id: version
+    attributes:
+      label: tidepoolsync version
+      description: Output of `tidepoolsync --version`, or the commit you deployed
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (redacted)
+      description: Run with `-v` for more detail. Remove personal information first.
+      render: text

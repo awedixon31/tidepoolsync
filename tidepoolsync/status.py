@@ -30,7 +30,11 @@ from .nightscout import NightscoutClient
 
 log = logging.getLogger(__name__)
 
-CACHE_SECONDS = 60
+# Check Tidepool and Nightscout at most this often, however many people view the page. The sync itself
+# runs every 5 minutes, so checking more often couldn't show anything new.
+CACHE_SECONDS = 300
+# How far back to look for the newest Tidepool record. Small, so each check fetches little.
+TIDEPOOL_WINDOW_HOURS = 3
 
 # Tidepool record types that always become something in Nightscout, by sync feature.
 FEATURE_TYPES = {"cgm": "cbg", "bolus": "bolus", "basal": "basal", "carbs": "food"}
@@ -106,6 +110,16 @@ class StatusChecker:
         return out
 
 
+SECURITY_HEADERS = {
+    # The page loads nothing from anywhere; only its own inline styles are allowed.
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    # Keep it out of search engines.
+    "X-Robots-Tag": "noindex, nofollow",
+}
+
 COLORS = {"ok": "#1f8a4c", "behind": "#b7791f", "waiting": "#4a5568", "stuck": "#c53030", "error": "#c53030"}
 
 
@@ -116,8 +130,13 @@ def render(status: dict) -> str:
     for label, key in (("Tidepool", "tidepool_minutes_old"), ("Nightscout", "nightscout_minutes_old")):
         if key in status and status["state"] != "error":
             age = status.get(key)
-            rows.append("<tr><td>Newest in %s</td><td><strong>%s</strong></td></tr>"
-                        % (label, _ago(age) if age is not None else "nothing yet"))
+            if age is not None:
+                when = _ago(age)
+            elif label == "Tidepool":
+                when = "over %d hours ago" % TIDEPOOL_WINDOW_HOURS
+            else:
+                when = "nothing yet"
+            rows.append("<tr><td>Newest in %s</td><td><strong>%s</strong></td></tr>" % (label, when))
     detail = ("<table>%s</table>" % "".join(rows)) if rows else ""
     if status.get("hint"):
         detail += "<p>%s</p>" % html.escape(status["hint"])
@@ -126,7 +145,7 @@ def render(status: dict) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="60">
+<meta http-equiv="refresh" content="{refresh}">
 <title>tidepoolsync: {message}</title>
 <style>
   body {{ font-family: -apple-system, system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid;
@@ -149,12 +168,13 @@ def render(status: dict) -> str:
   <h1>tidepoolsync</h1>
   <div class="state"><span class="dot"></span>{message}</div>
   {detail}
-  <small>Checked {checked} UTC · refreshes every minute · v{version}</small>
+  <small>Checked {checked} UTC · refreshes every {minutes} minutes · v{version}</small>
 </main>
 </body>
 </html>
 """.format(message=html.escape(status["message"]), color=color, detail=detail,
-           checked=html.escape(status["checked_at"][11:16]), version=html.escape(status["version"]))
+           checked=html.escape(status["checked_at"][11:16]), version=html.escape(status["version"]),
+           refresh=CACHE_SECONDS, minutes=CACHE_SECONDS // 60)
 
 
 def make_handler(checker: StatusChecker):
@@ -168,6 +188,8 @@ def make_handler(checker: StatusChecker):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            for name, value in SECURITY_HEADERS.items():
+                self.send_header(name, value)
             self.end_headers()
             if not head_only:
                 self.wfile.write(data)
@@ -202,7 +224,8 @@ def serve(config: Config, port: Optional[int] = None) -> None:
 
     def latest_tidepool() -> Optional[dt.datetime]:
         now = dt.datetime.now(dt.timezone.utc)
-        records = tp.get_data(now - dt.timedelta(hours=24), now + dt.timedelta(minutes=5), types=types)
+        records = tp.get_data(now - dt.timedelta(hours=TIDEPOOL_WINDOW_HOURS), now + dt.timedelta(minutes=5),
+                              types=types)
         times = [parse_time(r["time"]) for r in records if r.get("time")]
         return max(times) if times else None
 

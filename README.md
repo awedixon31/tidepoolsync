@@ -1,6 +1,17 @@
 # tidepoolsync
 
+[![Tests](https://github.com/awedixon31/tidepoolsync/actions/workflows/tests.yml/badge.svg)](https://github.com/awedixon31/tidepoolsync/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Sync CGM readings, insulin, carbs and pump data from Tidepool to Nightscout. Unofficial bridge that pulls from the Tidepool API and uploads to your Nightscout site. Not affiliated with Tidepool or Nightscout.
+
+> [!WARNING]
+> **Medical disclaimer.** tidepoolsync is not a medical device and is not approved by the FDA or
+> any other regulator. It copies data between two services, and that data can be late, incomplete,
+> duplicated or wrong. **Don't use it to make treatment decisions.** Always check your glucose and
+> insulin on your pump, CGM or meter, and talk to your healthcare team before changing therapy
+> settings. It's provided "as is", without warranty of any kind (see [LICENSE](LICENSE)). You use
+> it at your own risk.
 
 Written in Python (3.9+). The only dependency is `requests`. Based on ideas from
 [TidepoolToNightScoutSync](https://github.com/skalahonza/TidepoolToNightScoutSync) and
@@ -87,7 +98,9 @@ heroku ps:scale web=1:eco --app your-app-name     # or web=1:basic
 | 🔴 **Can't reach Tidepool / Nightscout** | The page's own check failed, so the sync is very likely failing too | Check the login config vars and that Nightscout is up, then the logs |
 
 It only reads from Tidepool and Nightscout and never writes anything, and it shows no glucose values or
-other health data. It checks at most once a minute and the page refreshes itself every minute.
+other health data. It checks only while someone is viewing it, at most once every 5 minutes however
+many people open it (the page refreshes itself every 5 minutes), and asks Tidepool for just the last
+3 hours of data.
 `/status.json` returns the same as JSON, with HTTP 503 for the two red states, so you can point an
 uptime monitor at it. Tidepool's newest data is normally about 15–25 minutes old, because that's how
 long pump data takes to get there.
@@ -284,3 +297,17 @@ Nightscout so nothing is counted twice. For older data, use `--wipe` and re-sync
 ```sh
 .venv/bin/python -m unittest discover -s tests
 ```
+
+The tests run on GitHub for every push and pull request (Python 3.9 and 3.12), and Dependabot opens
+pull requests when dependencies have updates. See [CONTRIBUTING.md](CONTRIBUTING.md) to help out and
+[CHANGELOG.md](CHANGELOG.md) for what's changed.
+
+## Security
+
+Please report security problems privately as described in [SECURITY.md](SECURITY.md), not in a
+public issue. When you ask for help, never post your passwords, API secrets, Nightscout address or
+health data.
+
+## License
+
+[MIT](LICENSE). This project follows a [code of conduct](CODE_OF_CONDUCT.md).

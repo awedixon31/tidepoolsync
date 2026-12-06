@@ -57,6 +57,9 @@ class StatusTests(unittest.TestCase):
         # phone out of signal: neither side has anything new, but the sync is fine
         self.check(ago(185), ago(180), "behind", 200, "Waiting for pump data", "3.0 hours ago")
 
+    def test_nothing_recent_in_tidepool(self):
+        self.check(ago(30), lambda: None, "behind", 200, "Waiting for pump data", "over 3 hours ago")
+
     def test_tidepool_unreachable(self):
         self.check(ago(10), boom, "error", 503, "Can&#x27;t reach Tidepool")
 
@@ -69,6 +72,17 @@ class StatusTests(unittest.TestCase):
         checker.status()
         checker.status()
         self.assertEqual(len(calls), 1)
+
+    def test_refreshes_every_five_minutes(self):
+        page = self.get(self.serve(ago(1), ago(1)) + "/")[1]
+        self.assertIn('content="300"', page)
+        self.assertIn("refreshes every 5 minutes", page)
+
+    def test_security_headers(self):
+        with urllib.request.urlopen(self.serve(ago(1), ago(1)) + "/") as r:
+            self.assertIn("default-src 'none'", r.headers["Content-Security-Policy"])
+            self.assertEqual(r.headers["X-Robots-Tag"], "noindex, nofollow")
+            self.assertEqual(r.headers["X-Frame-Options"], "DENY")
 
     def test_unknown_path(self):
         self.assertEqual(self.get(self.serve(ago(1), ago(1)) + "/nope")[0], 404)
