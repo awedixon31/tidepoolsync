@@ -29,6 +29,10 @@
       "description": "Optional timezone for Nightscout profiles, e.g. America/Denver.",
       "required": false
     },
-    "PYTHONUNBUFFERED": { "value": "1", "required": false }
+    "PYTHONUNBUFFERED": {
+      "description": "Leave at 1. Makes log messages show up in Heroku's logs right away instead of in delayed bursts.",
+      "value": "1",
+      "required": false
+    }
   }
 }
