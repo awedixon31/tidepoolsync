@@ -16,6 +16,10 @@ and the project uses [semantic versioning](https://semver.org/).
   templates, Dependabot and a GitHub Actions test workflow.
 
 ### Changed
+- **Breaking:** Nightscout sign-in now uses an access token (`NS_TOKEN`) instead of `NS_API_SECRET`.
+  The token is exchanged for a short-lived JWT sent in the `Authorization` header, so neither the
+  token nor anything derived from `API_SECRET` is sent with each request or put in a URL. See
+  "Nightscout access token" in the README to create one.
 - Requires Python 3.11 or newer (3.9 and 3.10 no longer get security fixes). `run.sh` uses the
   Python pinned in `mise.toml` when mise is installed, and rebuilds a `.venv` made with an older one.
 - Carbs and the bolus taken for them (within 3 minutes) are uploaded as one `Meal Bolus` instead of

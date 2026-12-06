@@ -88,16 +88,14 @@ def main(argv=None) -> int:
             p.error("--wipe can't be combined with --loop or --all")
         if args.since and args.until and args.since >= args.until:
             p.error("--since must be before --until")
-        nightscout = NightscoutClient(config.ns_url, config.ns_api_secret, config.ns_token,
-                                      verify=not config.ns_skip_tls_verify)
+        nightscout = NightscoutClient.from_config(config)
         confirm = None if args.yes else _confirm_wipe
         Wiper(config, nightscout).run(args.since, args.until, dry_run=args.dry_run, confirm=confirm,
                                       selection=selection)
         return 0
     tidepool = TidepoolClient(config.tidepool_url, config.tidepool_email, config.tidepool_password,
                               config.tidepool_user_id)
-    nightscout = NightscoutClient(config.ns_url, config.ns_api_secret, config.ns_token,
-                                  verify=not config.ns_skip_tls_verify)
+    nightscout = NightscoutClient.from_config(config)
     syncer = Syncer(config, tidepool, nightscout, dry_run=args.dry_run)
     log.info("Enabled features: %s", ", ".join(sorted(config.features)))
 

@@ -23,8 +23,7 @@ def check(config: Config) -> bool:
         print("✗ Tidepool: %s" % e)
         ok = False
 
-    ns = NightscoutClient(config.ns_url, config.ns_api_secret, config.ns_token,
-                          verify=not config.ns_skip_tls_verify)
+    ns = NightscoutClient.from_config(config)
     try:
         status = ns.status()
         units = (status.get("settings") or {}).get("units", "mg/dl")
@@ -39,8 +38,8 @@ def check(config: Config) -> bool:
         if can_write:
             print("✓ Nightscout: credentials can write data")
         else:
-            print("✗ Nightscout: credentials are not allowed to write. Check NS_API_SECRET, "
-                  "or give the NS_TOKEN subject the 'admin' role")
+            print("✗ Nightscout: NS_TOKEN is not allowed to write. In Admin Tools, give its subject "
+                  "the 'admin' role")
             ok = False
     except Exception as e:  # noqa: BLE001
         print("✗ Nightscout: could not verify credentials: %s" % e)
@@ -85,7 +84,11 @@ def interactive_setup(path: str = ".env") -> None:
     if not url.startswith("http"):
         url = "https://" + url
     values["NS_URL"] = url
-    values["NS_API_SECRET"] = _ask("Nightscout API_SECRET", current.get("NS_API_SECRET", ""), secret=True)
+    print("\nIn Nightscout, open Admin Tools -> Add new Subject, name it tidepoolsync, give it the admin\n"
+          "role and save. Then copy the access token shown next to it.")
+    values["NS_TOKEN"] = _ask("Nightscout access token", current.get("NS_TOKEN", ""), secret=True)
+    values.pop("NS_API_SECRET", None)
+    values.pop("API_SECRET", None)
 
     lines = ["# Written by tidepoolsync --setup. See .env.example for all options."]
     for key, val in values.items():
@@ -95,5 +98,5 @@ def interactive_setup(path: str = ".env") -> None:
         f.write("\n".join(lines) + "\n")
     os.chmod(str(env_path), 0o600)
     print("\nSaved. Checking the connection...\n")
-    for key in ("TIDEPOOL_EMAIL", "TIDEPOOL_PASSWORD", "NS_URL", "NS_API_SECRET"):
+    for key in ("TIDEPOOL_EMAIL", "TIDEPOOL_PASSWORD", "NS_URL", "NS_TOKEN"):
         os.environ[key] = values[key]

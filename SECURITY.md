@@ -18,7 +18,7 @@ Only the latest release on the `main` branch gets security fixes.
 
 ## Keeping your own setup safe
 
-- Never commit your `.env` file or paste your Tidepool password, Nightscout `API_SECRET` or tokens
+- Never commit your `.env` file or paste your Tidepool password, Nightscout `API_SECRET` or access token
   into issues, logs or screenshots.
 - On Heroku, keep secrets in config vars and don't add people to the app unless they need access:
   anyone on the app can read them and the logs.

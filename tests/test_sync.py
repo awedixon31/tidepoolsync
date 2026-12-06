@@ -1,11 +1,11 @@
 """End-to-end test against a local fake Tidepool + Nightscout HTTP server."""
 import base64
 import datetime as dt
-import hashlib
 import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -16,7 +16,7 @@ from tidepoolsync.nightscout import NightscoutClient
 from tidepoolsync.sync import Syncer
 from tidepoolsync.tidepool import TidepoolClient
 
-SECRET = "my-api-secret-123"
+NS_TOKEN = "tidepoolsync-0123456789abcdef"
 TOKEN = "session-abc"
 
 TIDEPOOL_DATA = [
@@ -42,6 +42,8 @@ class FakeServer:
     def __init__(self):
         self.entries, self.treatments, self.profiles, self.logins, self.data_calls = [], [], [], 0, []
         self.reject_next_with = None
+        self.jwts_issued = 0
+        self.valid_jwt = None  # the one JWT Nightscout currently accepts
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -59,7 +61,9 @@ class FakeServer:
                 self.wfile.write(payload)
 
             def _ns_authed(self):
-                return self.headers.get("api-secret") == hashlib.sha1(SECRET.encode()).hexdigest()
+                return (outer.valid_jwt is not None
+                        and self.headers.get("Authorization") == "Bearer " + outer.valid_jwt
+                        and "token" not in parse_qs(urlparse(self.path).query))
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
@@ -99,6 +103,13 @@ class FakeServer:
                     outer.data_calls.append((start, end))
                     return self._send(200, [r for r in TIDEPOOL_DATA
                                             if r["type"] in types and start <= parse_time(r["time"]) < end])
+                if u.path.startswith("/ns/api/v2/authorization/request/"):
+                    if u.path.rsplit("/", 1)[1] != NS_TOKEN:
+                        return self._send(401, {"message": "Unauthorized"})
+                    outer.jwts_issued += 1
+                    outer.valid_jwt = "jwt-%d" % outer.jwts_issued
+                    return self._send(200, {"token": outer.valid_jwt, "sub": "tidepoolsync",
+                                            "exp": int(dt.datetime.now().timestamp()) + 8 * 3600})
                 if u.path == "/ns/api/v1/status.json":
                     return self._send(200, {"settings": {"units": "mg/dl"}})
                 if u.path == "/ns/api/v1/profile":
@@ -164,7 +175,7 @@ class SyncTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.config = Config(
             tidepool_email="me@example.com", tidepool_password="pw", tidepool_url=self.server.url + "tp/",
-            tidepool_user_id=None, ns_url=self.server.url + "ns/", ns_api_secret=SECRET, ns_token=None,
+            tidepool_user_id=None, ns_url=self.server.url + "ns/", ns_token=NS_TOKEN,
             ns_skip_tls_verify=False, features=set(ALL_FEATURES), chunk_days=2, lookback_hours=24 * 365 * 20,
             state_file=os.path.join(self.tmp.name, "state.json"),
         )
@@ -176,7 +187,7 @@ class SyncTests(unittest.TestCase):
     def syncer(self, dry_run=False):
         c = self.config
         tp = TidepoolClient(c.tidepool_url, c.tidepool_email, c.tidepool_password)
-        ns = NightscoutClient(c.ns_url, api_secret=c.ns_api_secret)
+        ns = NightscoutClient(c.ns_url, c.ns_token)
         return Syncer(c, tp, ns, dry_run=dry_run)
 
     def test_backfill_then_rerun_is_idempotent(self):
@@ -223,8 +234,33 @@ class SyncTests(unittest.TestCase):
     def test_check(self):
         from tidepoolsync.setup import check
         self.assertTrue(check(self.config))
-        self.config.ns_api_secret = "wrong"
+        self.config.ns_token = "wrong"
         self.assertFalse(check(self.config))
+
+    def test_token_is_exchanged_for_a_jwt_once(self):
+        start = dt.datetime(2024, 3, 1, tzinfo=dt.timezone.utc)
+        self.syncer().run(start, start + dt.timedelta(days=6))
+        self.assertEqual(self.server.jwts_issued, 1)
+
+    def test_new_jwt_when_nightscout_rejects_the_old_one(self):
+        ns = NightscoutClient(self.config.ns_url, NS_TOKEN)
+        ns.upload_entries([{"type": "sgv", "sgv": 100, "date": 1}])
+        self.server.valid_jwt = "something-else"  # e.g. Nightscout restarted with a new key
+        ns.upload_entries([{"type": "sgv", "sgv": 101, "date": 2}])
+        self.assertEqual(self.server.jwts_issued, 2)
+        self.assertEqual(len(self.server.entries), 2)
+
+    def test_new_jwt_before_expiry(self):
+        ns = NightscoutClient(self.config.ns_url, NS_TOKEN)
+        ns.status()
+        ns._jwt_expires = time.time() + 60  # inside the renewal margin
+        ns.verify_auth()
+        self.assertEqual(self.server.jwts_issued, 2)
+
+    def test_wrong_token_is_reported(self):
+        from tidepoolsync.nightscout import NightscoutError
+        with self.assertRaisesRegex(NightscoutError, "rejected NS_TOKEN"):
+            NightscoutClient(self.config.ns_url, "wrong").status()
 
     def test_dry_run_writes_nothing(self):
         start = dt.datetime(2024, 3, 1, tzinfo=dt.timezone.utc)
@@ -270,7 +306,7 @@ class SyncTests(unittest.TestCase):
         self.server.entries.append({"type": "sgv", "sgv": 99, "date": 1709294400000, "device": "xDrip"})
         self.server.treatments.append({"eventType": "BG Check", "created_at": "2024-03-01T12:00:00.000Z",
                                        "enteredBy": "Loop"})
-        ns = NightscoutClient(self.config.ns_url, api_secret=SECRET)
+        ns = NightscoutClient(self.config.ns_url, NS_TOKEN)
         wiper = Wiper(self.config, ns)
 
         # dry run and a refused confirmation change nothing
@@ -294,7 +330,7 @@ class SyncTests(unittest.TestCase):
         from tidepoolsync.wipe import Wiper, parse_selection
         self.syncer().run(dt.datetime(2024, 3, 1, tzinfo=dt.timezone.utc),
                           dt.datetime(2024, 3, 6, tzinfo=dt.timezone.utc))
-        wiper = Wiper(self.config, NightscoutClient(self.config.ns_url, api_secret=SECRET))
+        wiper = Wiper(self.config, NightscoutClient(self.config.ns_url, NS_TOKEN))
         yes = lambda s: True  # noqa: E731
 
         n = wiper.run(selection=parse_selection("temp basal"), confirm=yes)
@@ -321,3 +357,19 @@ class SyncTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConfigTests(unittest.TestCase):
+    def test_old_api_secret_explains_how_to_make_a_token(self):
+        from unittest import mock
+        from tidepoolsync import config as config_module
+        env = {"TIDEPOOL_EMAIL": "me@example.com", "TIDEPOOL_PASSWORD": "pw",
+               "NS_URL": "https://ns.example.com", "NS_API_SECRET": "old-secret"}
+        with mock.patch.object(config_module, "_load_env", return_value=env):
+            with self.assertRaises(SystemExit) as cm:
+                Config.from_env()
+        self.assertIn("NS_TOKEN", str(cm.exception))
+        self.assertIn("no longer used", str(cm.exception))
+        env["NS_TOKEN"] = NS_TOKEN
+        with mock.patch.object(config_module, "_load_env", return_value=env):
+            self.assertEqual(Config.from_env().ns_token, NS_TOKEN)

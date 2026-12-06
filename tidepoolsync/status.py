@@ -216,8 +216,7 @@ def make_handler(checker: StatusChecker):
 
 
 def serve(config: Config, port: Optional[int] = None) -> None:
-    ns = NightscoutClient(config.ns_url, config.ns_api_secret, config.ns_token,
-                          verify=not config.ns_skip_tls_verify, timeout=20)
+    ns = NightscoutClient.from_config(config, timeout=20)
     tp = TidepoolClient(config.tidepool_url, config.tidepool_email, config.tidepool_password,
                         config.tidepool_user_id, timeout=20)
     types = [t for f, t in FEATURE_TYPES.items() if f in config.features] or list(FEATURE_TYPES.values())

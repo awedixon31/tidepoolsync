@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import logging
+import time
 from typing import List, Optional
+from urllib.parse import quote
 
 import requests
 
@@ -18,22 +19,56 @@ class NightscoutError(RuntimeError):
 
 
 class NightscoutClient:
-    def __init__(self, base_url: str, api_secret: Optional[str] = None, token: Optional[str] = None,
-                 verify: bool = True, session: Optional[requests.Session] = None, timeout: float = 120) -> None:
+    """Talks to Nightscout with an access token (NS_TOKEN).
+
+    The token is traded for a short-lived JWT (about 8 hours), which goes in the Authorization header
+    of every request, so the token itself is sent only once per JWT and never appears in request URLs
+    or logs. A new JWT is fetched shortly before the old one expires, or if Nightscout rejects it.
+    """
+
+    # Fetch a new JWT this long before the current one expires.
+    RENEW_SECONDS = 300
+
+    def __init__(self, base_url: str, token: str, verify: bool = True,
+                 session: Optional[requests.Session] = None, timeout: float = 120) -> None:
+        if not token:
+            raise ValueError("a Nightscout access token is required")
         self.base_url = base_url
         self.session = session or requests.Session()
         self.timeout = timeout
         self.verify = verify
+        self._token = token
+        self._jwt: Optional[str] = None
+        self._jwt_expires = 0.0
         self.headers = {"Accept": "application/json", "Content-Type": "application/json"}
-        if api_secret:
-            self.headers["api-secret"] = hashlib.sha1(api_secret.encode()).hexdigest()
-        self.params = {"token": token} if token else {}
+
+    @classmethod
+    def from_config(cls, config, timeout: float = 120) -> "NightscoutClient":
+        return cls(config.ns_url, config.ns_token, verify=not config.ns_skip_tls_verify, timeout=timeout)
+
+    def _renew_jwt(self) -> None:
+        r = self.session.get(self.base_url + "api/v2/authorization/request/" + quote(self._token, safe=""),
+                             headers={"Accept": "application/json"}, verify=self.verify, timeout=self.timeout)
+        if r.status_code == 401:
+            raise NightscoutError("Nightscout rejected NS_TOKEN: check it in Admin Tools -> Subjects")
+        if r.status_code >= 300:
+            raise NightscoutError("Nightscout token exchange failed (%s): %s" % (r.status_code, r.text[:300]))
+        body = r.json()
+        self._jwt = body["token"]
+        # exp is a Unix time; fall back to an hour if the server leaves it out
+        self._jwt_expires = float(body.get("exp") or time.time() + 3600)
 
     def _request(self, method: str, path: str, **kwargs) -> requests.Response:
-        params = dict(self.params)
-        params.update(kwargs.pop("params", {}) or {})
-        r = self.session.request(method, self.base_url + path, headers=self.headers, params=params,
-                                 verify=self.verify, timeout=self.timeout, **kwargs)
+        for attempt in (0, 1):
+            if self._jwt is None or time.time() > self._jwt_expires - self.RENEW_SECONDS:
+                self._renew_jwt()
+            headers = dict(self.headers, Authorization="Bearer " + self._jwt)
+            r = self.session.request(method, self.base_url + path, headers=headers, verify=self.verify,
+                                     timeout=self.timeout, **kwargs)
+            if r.status_code == 401 and attempt == 0:
+                self._jwt = None  # expired or revoked early (e.g. Nightscout restarted): get a new one
+                continue
+            break
         if r.status_code >= 300:
             raise NightscoutError("Nightscout %s %s failed (%s): %s" % (method, path, r.status_code, r.text[:300]))
         return r

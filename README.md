@@ -45,12 +45,27 @@ Glucose is converted from Tidepool's mmol/L to mg/dL. Profiles use your Nightsco
 units. Everything is marked as coming from `tidepoolsync` (the `ENTERED_BY` setting), which is how
 `--wipe` tells it apart from your other apps' data.
 
+## Nightscout access token
+
+tidepoolsync signs in to Nightscout with an access token, not your `API_SECRET`. A token can be
+limited to one role and revoked on its own, so your master secret never has to leave Nightscout.
+tidepoolsync trades the token for a short-lived login pass (a JWT, valid for about 8 hours) and sends
+only that with each request, never the token in a URL.
+
+1. Open your Nightscout site, then **☰ → Admin Tools**, and log in with your `API_SECRET` if asked.
+2. Under **Subjects**, click **Add new Subject**. Name it `tidepoolsync`, put `admin` in **Roles**
+   and save.
+3. Copy the access token shown next to it (it looks like `tidepoolsync-0123456789abcdef`). That's
+   your `NS_TOKEN`.
+
+If it ever leaks, delete the subject in Admin Tools and make a new one. Nothing else needs to change.
+
 ## Deploy to Heroku
 
 [![Deploy to Heroku](https://www.herokucdn.com/deploy/button.svg)](https://www.heroku.com/deploy?template=https://github.com/awedixon31/tidepoolsync)
 
 1. Click the button (the GitHub repository must be public). Fill in your Tidepool email and
-   password, your Nightscout URL and your Nightscout `API_SECRET`.
+   password, your Nightscout URL and your [Nightscout access token](#nightscout-access-token).
 2. Click **Deploy app**. A single `worker` dyno starts and syncs every 5 minutes. There's no web
    page; open **More → View logs** to watch it work.
 
@@ -66,7 +81,7 @@ Without the button, use the Heroku CLI:
 ```sh
 heroku create your-app-name
 heroku config:set TIDEPOOL_EMAIL=you@example.com TIDEPOOL_PASSWORD='...' \
-  NS_URL=https://your-nightscout.herokuapp.com NS_API_SECRET='...'
+  NS_URL=https://your-nightscout.herokuapp.com NS_TOKEN='...'
 git push heroku main
 heroku ps:scale worker=1
 heroku logs --tail
@@ -249,8 +264,7 @@ required ones for you.
 | `TIDEPOOL_EMAIL` | *required* | Your Tidepool login |
 | `TIDEPOOL_PASSWORD` | *required* | Your Tidepool password |
 | `NS_URL` | *required* | Your Nightscout site |
-| `NS_API_SECRET` | | Your Nightscout `API_SECRET` (`API_SECRET` works too). Needed unless you set `NS_TOKEN` |
-| `NS_TOKEN` | | Instead of the secret, a Nightscout access token whose subject has the `admin` role |
+| `NS_TOKEN` | *required* | A Nightscout access token whose subject has the `admin` role (see [Nightscout access token](#nightscout-access-token)). `NS_API_SECRET` is no longer used |
 | `TIDEPOOL_USER_ID` | your account | Sync someone else's data that they shared with you |
 | `SYNC_FEATURES` | all | Comma-separated subset of `cgm,bg,bolus,carbs,basal,insulin,events,activity,ketones,profile` (see [What gets synced](#what-gets-synced)) |
 | `INITIAL_DAYS` | `1` | How much history the first run copies |

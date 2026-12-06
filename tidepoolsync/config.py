@@ -65,8 +65,7 @@ class Config:
     tidepool_url: str
     tidepool_user_id: Optional[str]
     ns_url: str
-    ns_api_secret: Optional[str]
-    ns_token: Optional[str]
+    ns_token: str
     ns_skip_tls_verify: bool
     features: Set[str] = field(default_factory=lambda: set(ALL_FEATURES))
     lookback_hours: float = 24.0
@@ -101,10 +100,15 @@ class Config:
         else:
             features = set(ALL_FEATURES)
 
-        api_secret = env.get("NS_API_SECRET") or env.get("API_SECRET")
         token = env.get("NS_TOKEN")
-        if not api_secret and not token:
-            raise SystemExit("Set NS_API_SECRET or NS_TOKEN so tidepoolsync can write to Nightscout")
+        if not token:
+            raise SystemExit(
+                "Set NS_TOKEN to a Nightscout access token so tidepoolsync can write to Nightscout.\n"
+                "Create one in Nightscout: Admin Tools -> Add new Subject, name it tidepoolsync, give it the "
+                "admin role, then copy its access token.%s" % (
+                    "\n(NS_API_SECRET is no longer used: a token can be limited and revoked, and keeps your "
+                    "API_SECRET out of tidepoolsync's settings. Remove it once NS_TOKEN is set.)"
+                    if env.get("NS_API_SECRET") or env.get("API_SECRET") else ""))
 
         ns_url = req("NS_URL")
         if not ns_url.endswith("/"):
@@ -119,7 +123,6 @@ class Config:
             tidepool_url=tp_url,
             tidepool_user_id=env.get("TIDEPOOL_USER_ID") or None,
             ns_url=ns_url,
-            ns_api_secret=api_secret,
             ns_token=token,
             ns_skip_tls_verify=_bool(env.get("NS_SKIP_TLS_VERIFY"), False),
             features=features,

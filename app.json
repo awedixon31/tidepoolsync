@@ -12,7 +12,7 @@
     "TIDEPOOL_EMAIL": { "description": "Email address you log in to Tidepool with." },
     "TIDEPOOL_PASSWORD": { "description": "Your Tidepool password." },
     "NS_URL": { "description": "Your Nightscout site, e.g. https://mysite.herokuapp.com" },
-    "NS_API_SECRET": { "description": "Your Nightscout API_SECRET (the same one you use to log in to Nightscout)." },
+    "NS_TOKEN": { "description": "A Nightscout access token with the admin role. In Nightscout: Admin Tools -> Add new Subject, name it tidepoolsync, roles: admin, then copy its access token. Not your API_SECRET." },
     "INITIAL_DAYS": {
       "description": "How many days of history to copy on the first run. Use 3650 to backfill everything.",
       "value": "1",

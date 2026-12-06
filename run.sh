@@ -31,14 +31,20 @@ if [ ! -f .venv/.installed ] || [ pyproject.toml -nt .venv/.installed ]; then
   .venv/bin/python -m pip install --quiet -e .
   touch .venv/.installed
 fi
+# macOS (e.g. an iCloud-synced Documents folder) can mark files in .venv hidden, and Python skips
+# hidden .pth files, which breaks the editable install. Clear the flag.
+if command -v chflags >/dev/null 2>&1; then
+  chflags nohidden .venv/lib/python*/site-packages/*.pth 2>/dev/null || true
+fi
 
 if [ ! -f .env ] && [ -z "${TIDEPOOL_EMAIL:-}" ]; then
   echo "No .env found, let's set one up."
-  .venv/bin/tidepoolsync --setup
+  .venv/bin/python -m tidepoolsync --setup
   echo
 fi
 
 if [ $# -eq 0 ]; then
   set -- --loop
 fi
-exec .venv/bin/tidepoolsync "$@"
+# python -m (run from this folder) works even if the install above is broken
+exec .venv/bin/python -m tidepoolsync "$@"
