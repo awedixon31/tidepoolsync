@@ -1,6 +1,9 @@
 # tidepoolsync
 
 [![Tests](https://github.com/awedixon31/tidepoolsync/actions/workflows/tests.yml/badge.svg)](https://github.com/awedixon31/tidepoolsync/actions/workflows/tests.yml)
+[![CodeQL](https://github.com/awedixon31/tidepoolsync/actions/workflows/codeql.yml/badge.svg)](https://github.com/awedixon31/tidepoolsync/actions/workflows/codeql.yml)
+[![Dependabot Updates](https://github.com/awedixon31/tidepoolsync/actions/workflows/dependabot/dependabot-updates/badge.svg)](https://github.com/awedixon31/tidepoolsync/actions/workflows/dependabot/dependabot-updates)
+[![Dependency Graph](https://github.com/awedixon31/tidepoolsync/actions/workflows/dependabot/update-graph/badge.svg)](https://github.com/awedixon31/tidepoolsync/actions/workflows/dependabot/update-graph)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Sync CGM readings, insulin, carbs and pump data from Tidepool to Nightscout. Unofficial bridge that pulls from the Tidepool API and uploads to your Nightscout site. Not affiliated with Tidepool or Nightscout.
