@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tidepoolsync"
+version = "0.1.0"
+description = "Sync CGM, insulin, carbs and pump data from Tidepool to Nightscout"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.9"
+dependencies = ["requests>=2.25"]
+
+[project.scripts]
+tidepoolsync = "tidepoolsync.__main__:main"
+
+[tool.setuptools]
+packages = ["tidepoolsync"]

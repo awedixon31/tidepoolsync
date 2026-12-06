@@ -1,0 +1,34 @@
+{
+  "name": "tidepoolsync",
+  "description": "Sync CGM, insulin, carbs and pump data from Tidepool to Nightscout.",
+  "repository": "https://github.com/awedixon31/tidepoolsync",
+  "keywords": ["nightscout", "tidepool", "diabetes", "cgm"],
+  "buildpacks": [{ "url": "heroku/python" }],
+  "formation": {
+    "worker": { "quantity": 1, "size": "basic" }
+  },
+  "env": {
+    "TIDEPOOL_EMAIL": { "description": "Email address you log in to Tidepool with." },
+    "TIDEPOOL_PASSWORD": { "description": "Your Tidepool password." },
+    "NS_URL": { "description": "Your Nightscout site, e.g. https://mysite.herokuapp.com" },
+    "NS_API_SECRET": { "description": "Your Nightscout API_SECRET (the same one you use to log in to Nightscout)." },
+    "INITIAL_DAYS": {
+      "description": "How many days of history to copy on the first run. Use 3650 to backfill everything.",
+      "value": "1",
+      "required": false
+    },
+    "SYNC_FEATURES": {
+      "description": "Optional comma-separated subset of: cgm,bg,bolus,carbs,basal,insulin,events,activity,ketones,profile. Leave empty for everything.",
+      "required": false
+    },
+    "TIDEPOOL_USER_ID": {
+      "description": "Optional: sync someone else's data that they shared with you (their Tidepool user id).",
+      "required": false
+    },
+    "PROFILE_TIMEZONE": {
+      "description": "Optional timezone for Nightscout profiles, e.g. America/Denver.",
+      "required": false
+    },
+    "PYTHONUNBUFFERED": { "value": "1", "required": false }
+  }
+}

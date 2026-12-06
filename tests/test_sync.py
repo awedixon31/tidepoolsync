@@ -1,0 +1,194 @@
+"""End-to-end test against a local fake Tidepool + Nightscout HTTP server."""
+import base64
+import datetime as dt
+import hashlib
+import json
+import os
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from tidepoolsync.config import ALL_FEATURES, Config
+from tidepoolsync.convert import parse_time
+from tidepoolsync.nightscout import NightscoutClient
+from tidepoolsync.sync import Syncer
+from tidepoolsync.tidepool import TidepoolClient
+
+SECRET = "my-api-secret-123"
+TOKEN = "session-abc"
+
+TIDEPOOL_DATA = [
+    {"id": "c1", "type": "cbg", "time": "2024-03-01T12:00:00.000Z", "value": 5.55, "units": "mmol/L"},
+    {"id": "c2", "type": "cbg", "time": "2024-03-01T12:05:00.000Z", "value": 5.6, "units": "mmol/L"},
+    {"id": "c3", "type": "cbg", "time": "2024-03-05T12:00:00.000Z", "value": 7.0, "units": "mmol/L"},
+    {"id": "b1", "type": "bolus", "subType": "normal", "normal": 3, "time": "2024-03-01T12:30:00.000Z"},
+    {"id": "w1", "type": "wizard", "bolus": "b1", "carbInput": 30, "time": "2024-03-01T12:30:00.000Z"},
+    {"id": "ba1", "type": "basal", "deliveryType": "scheduled", "rate": 0.9, "duration": 3600000,
+     "time": "2024-03-01T12:00:00.000Z"},
+    {"id": "ps1", "type": "pumpSettings", "time": "2024-03-01T00:00:00.000Z", "activeSchedule": "Default",
+     "units": {"bg": "mg/dL"}, "basalSchedules": {"Default": [{"start": 0, "rate": 0.9}]},
+     "carbRatio": [{"start": 0, "amount": 10}], "insulinSensitivity": [{"start": 0, "amount": 50}],
+     "bgTarget": [{"start": 0, "low": 100, "high": 120}]},
+    {"id": "ps2", "type": "pumpSettings", "time": "2024-03-05T00:00:00.000Z", "activeSchedule": "Default",
+     "units": {"bg": "mg/dL"}, "basalSchedules": {"Default": [{"start": 0, "rate": 0.9}]},
+     "carbRatio": [{"start": 0, "amount": 10}], "insulinSensitivity": [{"start": 0, "amount": 50}],
+     "bgTarget": [{"start": 0, "low": 100, "high": 120}]},
+]
+
+
+class FakeServer:
+    def __init__(self):
+        self.entries, self.treatments, self.profiles, self.logins, self.data_calls = [], [], [], 0, []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, body, headers=None):
+                payload = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                for k, v in (headers or {}).items():
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def _ns_authed(self):
+                return self.headers.get("api-secret") == hashlib.sha1(SECRET.encode()).hexdigest()
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
+                path = urlparse(self.path).path
+                if path == "/tp/auth/login":
+                    expected = "Basic " + base64.b64encode(b"me@example.com:pw").decode()
+                    if self.headers.get("Authorization") != expected:
+                        return self._send(401, {})
+                    outer.logins += 1
+                    return self._send(200, {"userid": "u123"}, {"x-tidepool-session-token": TOKEN})
+                if not self._ns_authed():
+                    return self._send(401, {})
+                docs = json.loads(body)
+                if path == "/ns/api/v1/entries":
+                    outer.entries.extend(docs)
+                elif path == "/ns/api/v1/treatments":
+                    outer.treatments.extend(docs)
+                elif path == "/ns/api/v1/profile":
+                    outer.profiles.append(docs)
+                return self._send(200, docs)
+
+            def do_GET(self):
+                u = urlparse(self.path)
+                q = parse_qs(u.query)
+                if u.path == "/tp/data/u123":
+                    if self.headers.get("x-tidepool-session-token") != TOKEN:
+                        return self._send(401, {})
+                    start, end = parse_time(q["startDate"][0]), parse_time(q["endDate"][0])
+                    types = q["type"][0].split(",")
+                    outer.data_calls.append((start, end))
+                    return self._send(200, [r for r in TIDEPOOL_DATA
+                                            if r["type"] in types and start <= parse_time(r["time"]) < end])
+                if u.path == "/ns/api/v1/status.json":
+                    return self._send(200, {"settings": {"units": "mg/dl"}})
+                if u.path == "/ns/api/v1/profile":
+                    return self._send(200, list(outer.profiles))
+                if u.path == "/ns/api/v1/verifyauth":
+                    return self._send(200, {"message": {"canRead": True, "canWrite": self._ns_authed()}})
+                if u.path == "/ns/api/v1/entries.json":
+                    assert "find[date][$gte]" in q, q
+                    mine = [e for e in outer.entries if e.get("device") == q["find[device]"][0]]
+                    return self._send(200, sorted(mine, key=lambda e: -e["date"])[:1])
+                if u.path == "/ns/api/v1/treatments.json":
+                    assert "find[created_at][$gte]" in q, q
+                    mine = [t for t in outer.treatments if t.get("enteredBy") == q["find[enteredBy]"][0]]
+                    return self._send(200, sorted(mine, key=lambda t: t["created_at"], reverse=True)[:1])
+                return self._send(404, {})
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = "http://127.0.0.1:%d/" % self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+
+
+class SyncTests(unittest.TestCase):
+    def setUp(self):
+        self.server = FakeServer()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.config = Config(
+            tidepool_email="me@example.com", tidepool_password="pw", tidepool_url=self.server.url + "tp/",
+            tidepool_user_id=None, ns_url=self.server.url + "ns/", ns_api_secret=SECRET, ns_token=None,
+            ns_skip_tls_verify=False, features=set(ALL_FEATURES), chunk_days=2, lookback_hours=24 * 365 * 20,
+            state_file=os.path.join(self.tmp.name, "state.json"),
+        )
+
+    def tearDown(self):
+        self.server.close()
+        self.tmp.cleanup()
+
+    def syncer(self, dry_run=False):
+        c = self.config
+        tp = TidepoolClient(c.tidepool_url, c.tidepool_email, c.tidepool_password)
+        ns = NightscoutClient(c.ns_url, api_secret=c.ns_api_secret)
+        return Syncer(c, tp, ns, dry_run=dry_run)
+
+    def test_backfill_then_rerun_is_idempotent(self):
+        start = dt.datetime(2024, 3, 1, tzinfo=dt.timezone.utc)
+        end = dt.datetime(2024, 3, 6, tzinfo=dt.timezone.utc)
+        totals = self.syncer().run(start, end)
+
+        # 3 chunks of 2 days, one login
+        self.assertEqual(len(self.server.data_calls), 3)
+        self.assertEqual(self.server.logins, 1)
+        self.assertEqual(sorted(e["sgv"] for e in self.server.entries), [100, 101, 126])
+        events = sorted(t["eventType"] for t in self.server.treatments)
+        self.assertEqual(events, ["Meal Bolus", "Temp Basal"])
+        # ps2 is identical to ps1, so only one profile is created
+        self.assertEqual(len(self.server.profiles), 1)
+        self.assertEqual(self.server.profiles[0]["store"]["Default"]["target_low"][0]["value"], 100)
+        self.assertEqual(totals["entries"], 3)
+
+        with open(self.config.state_file) as f:
+            state = json.load(f)
+        self.assertEqual(parse_time(state["last_sync"]), end)
+
+        # Second run over the same window, from a fresh process: nothing re-sent.
+        totals = self.syncer().run(start, end)
+        self.assertEqual(len(self.server.entries), 3)
+        self.assertEqual(len(self.server.treatments), 2)
+        self.assertEqual(len(self.server.profiles), 1)
+        self.assertEqual(totals["unchanged"], 5)
+
+    def test_resumes_from_nightscout_without_state_file(self):
+        start = dt.datetime(2024, 3, 1, tzinfo=dt.timezone.utc)
+        self.syncer().run(start, dt.datetime(2024, 3, 6, tzinfo=dt.timezone.utc))
+        os.remove(self.config.state_file)  # e.g. a Heroku dyno restart
+        self.config.lookback_hours = 24
+        syncer = self.syncer()
+        # newest upload is the 2024-03-05 12:00 CGM reading
+        resume = syncer.default_start(dt.datetime(2024, 3, 7, tzinfo=dt.timezone.utc))
+        self.assertEqual(resume, dt.datetime(2024, 3, 4, 12, tzinfo=dt.timezone.utc))
+
+    def test_fresh_start_uses_initial_days(self):
+        now = dt.datetime(2024, 3, 7, tzinfo=dt.timezone.utc)
+        self.assertEqual(self.syncer().default_start(now), now - dt.timedelta(days=1))
+
+    def test_check(self):
+        from tidepoolsync.setup import check
+        self.assertTrue(check(self.config))
+        self.config.ns_api_secret = "wrong"
+        self.assertFalse(check(self.config))
+
+    def test_dry_run_writes_nothing(self):
+        start = dt.datetime(2024, 3, 1, tzinfo=dt.timezone.utc)
+        self.syncer(dry_run=True).run(start, start + dt.timedelta(days=6))
+        self.assertEqual((self.server.entries, self.server.treatments, self.server.profiles), ([], [], []))
+        self.assertFalse(os.path.exists(self.config.state_file))
+
+
+if __name__ == "__main__":
+    unittest.main()

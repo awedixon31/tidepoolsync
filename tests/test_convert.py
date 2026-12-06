@@ -1,0 +1,191 @@
+import unittest
+
+from tidepoolsync.convert import (
+    Converter, parse_time, profile_signature, pump_settings_to_profile,
+)
+from tidepoolsync.config import ALL_FEATURES
+
+MMOL = "mmol/L"
+
+
+def conv(records, features=ALL_FEATURES):
+    return Converter(features).convert(records)
+
+
+class TimeTests(unittest.TestCase):
+    def test_parse_variants(self):
+        for s in ("2024-03-01T12:00:00Z", "2024-03-01T12:00:00.000Z", "2024-03-01T12:00:00.1234567Z",
+                  "2024-03-01T13:00:00+01:00"):
+            t = parse_time(s)
+            self.assertEqual((t.hour, t.minute), (12, 0), s)
+
+
+class CgmTests(unittest.TestCase):
+    def test_cbg_to_sgv_with_direction(self):
+        out = conv([
+            {"id": "a", "type": "cbg", "time": "2024-03-01T12:00:00.000Z", "value": 5.55, "units": MMOL,
+             "timezoneOffset": -420},
+            {"id": "b", "type": "cbg", "time": "2024-03-01T12:05:00.000Z", "value": 6.25, "units": MMOL},
+            {"id": "c", "type": "cbg", "time": "2024-03-01T12:10:00.000Z", "value": 6.7, "units": MMOL,
+             "trend": "rapidFall"},
+        ])
+        a, b, c = out.entries["sgv:a"], out.entries["sgv:b"], out.entries["sgv:c"]
+        self.assertEqual(a["sgv"], 100)
+        self.assertEqual(a["type"], "sgv")
+        self.assertEqual(a["date"], 1709294400000)
+        self.assertEqual(a["dateString"], "2024-03-01T12:00:00.000Z")
+        self.assertEqual(a["utcOffset"], -420)
+        self.assertEqual(a["direction"], "NONE")
+        self.assertEqual(b["sgv"], 113)
+        self.assertEqual(b["delta"], 12.6)
+        self.assertEqual(b["direction"], "SingleUp")  # ~2.5 mg/dL/min
+        self.assertEqual(c["direction"], "DoubleDown")  # explicit trend wins
+
+    def test_duplicate_ids_collapse(self):
+        rec = {"id": "a", "type": "cbg", "time": "2024-03-01T12:00:00Z", "value": 5.5, "units": MMOL}
+        self.assertEqual(len(conv([rec, dict(rec)]).entries), 1)
+
+    def test_smbg(self):
+        out = conv([{"id": "s", "type": "smbg", "time": "2024-03-01T12:00:00Z", "value": 180, "units": "mg/dL"}])
+        self.assertEqual(out.entries["mbg:s"]["mbg"], 180)
+        t = out.treatments["smbg:s"]
+        self.assertEqual((t["eventType"], t["glucose"], t["glucoseType"], t["units"]),
+                         ("BG Check", 180, "Finger", "mg/dl"))
+
+
+class BolusTests(unittest.TestCase):
+    def test_meal_bolus_from_wizard(self):
+        out = conv([
+            {"id": "b1", "type": "bolus", "subType": "normal", "normal": 4.5, "time": "2024-03-01T12:00:00Z"},
+            {"id": "w1", "type": "wizard", "bolus": "b1", "carbInput": 45, "bgInput": 8.0,
+             "units": {"bg": MMOL, "carb": "grams"}, "insulinOnBoard": 0.5,
+             "recommended": {"carb": 4.5, "correction": 0.5}, "time": "2024-03-01T12:00:00Z"},
+        ])
+        self.assertEqual(len(out.treatments), 1)
+        t = out.treatments["bolus:b1"]
+        self.assertEqual(t["eventType"], "Meal Bolus")
+        self.assertEqual(t["insulin"], 4.5)
+        self.assertEqual(t["carbs"], 45)
+        self.assertEqual(t["glucose"], 144)
+        self.assertIn("IOB 0.50U", t["notes"])
+
+    def test_correction_and_automated(self):
+        out = conv([
+            {"id": "b1", "type": "bolus", "subType": "normal", "normal": 1.0, "time": "2024-03-01T12:00:00Z"},
+            {"id": "b2", "type": "bolus", "subType": "automated", "normal": 0.3, "time": "2024-03-01T13:00:00Z"},
+        ])
+        self.assertEqual(out.treatments["bolus:b1"]["eventType"], "Correction Bolus")
+        self.assertTrue(out.treatments["bolus:b2"]["automatic"])
+
+    def test_extended_bolus(self):
+        out = conv([{"id": "b", "type": "bolus", "subType": "dual/square", "normal": 2, "extended": 2,
+                     "duration": 7200000, "time": "2024-03-01T12:00:00Z"}])
+        t = out.treatments["bolus:b"]
+        self.assertEqual(t["eventType"], "Combo Bolus")
+        self.assertEqual((t["insulin"], t["duration"], t["splitNow"], t["splitExt"], t["relative"]),
+                         (4, 120, 50, 50, 1.0))
+
+    def test_interrupted_bolus_noted(self):
+        out = conv([{"id": "b", "type": "bolus", "subType": "normal", "normal": 1, "expectedNormal": 3,
+                     "time": "2024-03-01T12:00:00Z"}])
+        self.assertIn("Interrupted", out.treatments["bolus:b"]["notes"])
+
+    def test_wizard_without_bolus_keeps_carbs(self):
+        out = conv([{"id": "w", "type": "wizard", "carbInput": 20, "time": "2024-03-01T12:00:00Z"}])
+        self.assertEqual(out.treatments["wizard:w"]["eventType"], "Carb Correction")
+        self.assertEqual(out.treatments["wizard:w"]["carbs"], 20)
+
+    def test_feature_filter(self):
+        out = conv([{"id": "b", "type": "bolus", "normal": 1, "time": "2024-03-01T12:00:00Z"}], features={"cgm"})
+        self.assertEqual(out.treatments, {})
+
+
+class OtherTypeTests(unittest.TestCase):
+    def test_food(self):
+        out = conv([{"id": "f", "type": "food", "time": "2024-03-01T12:00:00Z",
+                     "nutrition": {"carbohydrate": {"net": 30, "units": "grams"},
+                                   "estimatedAbsorptionDuration": 10800}}])
+        t = out.treatments["food:f"]
+        self.assertEqual((t["eventType"], t["carbs"], t["absorptionTime"]), ("Carb Correction", 30, 180))
+
+    def test_basal(self):
+        out = conv([
+            {"id": "1", "type": "basal", "deliveryType": "scheduled", "rate": 0.85, "duration": 1800000,
+             "time": "2024-03-01T12:00:00Z", "scheduleName": "Weekday"},
+            {"id": "2", "type": "basal", "deliveryType": "suspend", "duration": 600000,
+             "time": "2024-03-01T12:30:00Z"},
+            {"id": "3", "type": "basal", "deliveryType": "automated", "rate": 1.2, "duration": 300000,
+             "time": "2024-03-01T12:40:00Z"},
+        ])
+        self.assertEqual((out.treatments["basal:1"]["rate"], out.treatments["basal:1"]["duration"]), (0.85, 30))
+        self.assertEqual(out.treatments["basal:2"]["rate"], 0)
+        self.assertTrue(out.treatments["basal:3"]["automatic"])
+        self.assertTrue(all(t["eventType"] == "Temp Basal" for t in out.treatments.values()))
+
+    def test_device_events(self):
+        out = conv([
+            {"id": "1", "type": "deviceEvent", "subType": "reservoirChange", "time": "2024-03-01T12:00:00Z"},
+            {"id": "2", "type": "deviceEvent", "subType": "prime", "primeTarget": "cannula", "volume": 0.3,
+             "time": "2024-03-01T12:01:00Z"},
+            {"id": "3", "type": "deviceEvent", "subType": "status", "status": "suspended",
+             "reason": {"suspended": "manual"}, "duration": 600000, "time": "2024-03-01T12:02:00Z"},
+            {"id": "4", "type": "deviceEvent", "subType": "pumpSettingsOverride", "overrideType": "physicalActivity",
+             "duration": 3600000, "time": "2024-03-01T12:03:00Z"},
+            {"id": "5", "type": "deviceEvent", "subType": "timeChange", "time": "2024-03-01T12:04:00Z"},
+        ])
+        types = {k: v["eventType"] for k, v in out.treatments.items()}
+        self.assertEqual(types, {"event:1": "Insulin Change", "event:2": "Site Change",
+                                 "event:3": "Suspend Pump", "event:4": "Temporary Override"})
+        self.assertEqual(out.treatments["event:4"]["duration"], 60)
+        self.assertEqual(out.skipped, {"deviceEvent/timeChange": 1})
+
+    def test_activity_and_insulin(self):
+        out = conv([
+            {"id": "a", "type": "physicalActivity", "name": "Run", "duration": {"value": 1800, "units": "seconds"},
+             "time": "2024-03-01T12:00:00Z"},
+            {"id": "i", "type": "insulin", "dose": {"total": 6, "units": "Units"},
+             "formulation": {"name": "Humalog"}, "time": "2024-03-01T13:00:00Z"},
+        ])
+        self.assertEqual(out.treatments["activity:a"]["duration"], 30)
+        self.assertEqual(out.treatments["insulin:i"]["insulin"], 6)
+        self.assertIn("Humalog", out.treatments["insulin:i"]["notes"])
+
+
+SETTINGS = {
+    "id": "ps1", "type": "pumpSettings", "time": "2024-03-01T00:00:00Z", "activeSchedule": "Weekday",
+    "units": {"bg": MMOL, "carb": "grams"},
+    "basalSchedules": {
+        "Weekday": [{"start": 0, "rate": 0.8}, {"start": 21600000, "rate": 1.0}],
+        "Weekend": [{"start": 0, "rate": 0.7}],
+    },
+    "carbRatios": {"Weekday": [{"start": 0, "amount": 10}], "Weekend": [{"start": 0, "amount": 12}]},
+    "insulinSensitivities": {"Weekday": [{"start": 0, "amount": 2.775}]},
+    "bgTargets": {"Weekday": [{"start": 0, "target": 6.105}]},
+    "boluses": {"Weekday": {"calculator": {"insulin": {"duration": 300, "units": "minutes"}}}},
+}
+
+
+class ProfileTests(unittest.TestCase):
+    def test_profile_mgdl(self):
+        p = pump_settings_to_profile(SETTINGS, "mg/dl")
+        self.assertEqual(p["defaultProfile"], "Weekday")
+        wd = p["store"]["Weekday"]
+        self.assertEqual(wd["basal"], [{"time": "00:00", "timeAsSeconds": 0, "value": 0.8},
+                                       {"time": "06:00", "timeAsSeconds": 21600, "value": 1.0}])
+        self.assertEqual(wd["sens"][0]["value"], 50)
+        self.assertEqual((wd["target_low"][0]["value"], wd["target_high"][0]["value"]), (110, 110))
+        self.assertEqual(wd["dia"], "5")
+        we = p["store"]["Weekend"]
+        self.assertEqual(we["carbratio"][0]["value"], 12)
+        self.assertEqual(we["sens"][0]["value"], 50)  # falls back to active schedule's ISF
+        self.assertEqual(we["dia"], "5")
+
+    def test_profile_mmol_and_signature(self):
+        p = pump_settings_to_profile(SETTINGS, "mmol")
+        self.assertEqual(p["store"]["Weekday"]["sens"][0]["value"], 2.8)
+        q = pump_settings_to_profile(dict(SETTINGS, time="2024-04-01T00:00:00Z", id="ps2"), "mmol")
+        self.assertEqual(profile_signature(p), profile_signature(q))
+
+
+if __name__ == "__main__":
+    unittest.main()
