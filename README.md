@@ -13,7 +13,7 @@ Sync CGM readings, insulin, carbs and pump data from Tidepool to Nightscout. Uno
 > settings. It's provided "as is", without warranty of any kind (see [LICENSE](LICENSE)). You use
 > it at your own risk.
 
-Written in Python (3.9+). The only dependency is `requests`. Based on ideas from
+Written in Python (3.11+). The only dependency is `requests`. Based on ideas from
 [TidepoolToNightScoutSync](https://github.com/skalahonza/TidepoolToNightScoutSync) and
 [tconnectsync](https://github.com/jwoglom/tconnectsync).
 
@@ -111,7 +111,7 @@ doesn't affect syncing. A `basic` dyno always shows as awake. Turn it off with `
 
 ## Run it on your own computer
 
-You need Python 3.9 or newer.
+You need Python 3.11 or newer. If you use [mise](https://mise.jdx.dev), `run.sh` installs and uses the Python pinned in `mise.toml` (3.12, the same as Heroku); otherwise set `PYTHON=/path/to/python3`. The `python3` that comes with macOS is 3.9, which is too old.
 
 ```sh
 git clone https://github.com/awedixon31/tidepoolsync && cd tidepoolsync
@@ -298,7 +298,7 @@ Nightscout so nothing is counted twice. For older data, use `--wipe` and re-sync
 .venv/bin/python -m unittest discover -s tests
 ```
 
-The tests run on GitHub for every push and pull request (Python 3.9 and 3.12), and Dependabot opens
+The tests run on GitHub for every push and pull request (Python 3.11, 3.12 and 3.15), and Dependabot opens
 pull requests when dependencies have updates. See [CONTRIBUTING.md](CONTRIBUTING.md) to help out and
 [CHANGELOG.md](CHANGELOG.md) for what's changed.
 

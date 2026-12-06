@@ -11,14 +11,14 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # Official Python images still exist for versions GitHub's runners no longer ship (3.9 is
-    # end-of-life but is what macOS's built-in python3 is), and include git for the checkout below.
+    # Official Python images, so every version in the matrix is available whatever the runner
+    # ships, and they include git for the checkout below.
     container: python:${{ matrix.python-version }}
     strategy:
       fail-fast: false
       matrix:
-        # oldest supported (pyproject requires-python) and what Heroku / Docker run
-        python-version: ["3.9", "3.12"]
+        # oldest supported (pyproject requires-python), what Heroku runs, what Docker runs
+        python-version: ["3.11", "3.12", "3.15"]
     steps:
       # This repository uses SHA-256 commit ids, which actions/checkout can't fetch yet,
       # so check out by hand with a matching git repository.

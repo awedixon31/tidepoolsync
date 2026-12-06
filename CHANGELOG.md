@@ -16,6 +16,8 @@ and the project uses [semantic versioning](https://semver.org/).
   templates, Dependabot and a GitHub Actions test workflow.
 
 ### Changed
+- Requires Python 3.11 or newer (3.9 and 3.10 no longer get security fixes). `run.sh` uses the
+  Python pinned in `mise.toml` when mise is installed, and rebuilds a `.venv` made with an older one.
 - Carbs and the bolus taken for them (within 3 minutes) are uploaded as one `Meal Bolus` instead of
   a separate `Carb Correction` and `Correction Bolus`.
 - When a treatment changes after it was uploaded (e.g. carbs later joined to their bolus), the

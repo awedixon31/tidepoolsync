@@ -34,8 +34,9 @@
         "strict_required_status_checks_policy": false,
         "do_not_enforce_on_create": false,
         "required_status_checks": [
-          { "context": "test (3.9)", "integration_id": 15368 },
-          { "context": "test (3.12)", "integration_id": 15368 }
+          { "context": "test (3.11)", "integration_id": 15368 },
+          { "context": "test (3.12)", "integration_id": 15368 },
+          { "context": "test (3.15)", "integration_id": 15368 }
         ]
       }
     }

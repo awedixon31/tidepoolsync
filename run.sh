@@ -5,12 +5,23 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Python to use: $PYTHON if set, else the one mise.toml pins (if mise is installed), else python3.
+if [ -z "${PYTHON:-}" ] && command -v mise >/dev/null 2>&1; then
+  mise install --quiet >/dev/null 2>&1 || true
+  PYTHON="$(mise which python 2>/dev/null || true)"
+fi
 PYTHON="${PYTHON:-python3}"
-if ! "$PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
-  echo "tidepoolsync needs Python 3.9 or newer (set PYTHON=/path/to/python3 to choose one)." >&2
+new_enough() { "$1" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; }
+if ! new_enough "$PYTHON"; then
+  echo "tidepoolsync needs Python 3.11 or newer (install mise, or set PYTHON=/path/to/python3)." >&2
   exit 1
 fi
 
+# Rebuild a virtualenv made with an older Python.
+if [ -x .venv/bin/python ] && ! new_enough .venv/bin/python; then
+  echo "Rebuilding .venv with $("$PYTHON" --version) ..."
+  rm -rf .venv
+fi
 if [ ! -x .venv/bin/python ]; then
   echo "Creating virtualenv in .venv ..."
   "$PYTHON" -m venv .venv

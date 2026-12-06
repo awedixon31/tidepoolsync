@@ -13,7 +13,7 @@ Thanks for helping out. Bug reports, fixes and improvements are all welcome.
 ## Making a change
 
 1. Fork the repository and create a branch.
-2. Set up and run the tests (Python 3.9 or newer, no other tools needed):
+2. Set up and run the tests (Python 3.11 or newer; with [mise](https://mise.jdx.dev) installed, `mise install` sets it up):
 
    ```sh
    python3 -m venv .venv
