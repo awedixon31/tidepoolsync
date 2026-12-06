@@ -96,7 +96,8 @@ class AppleHealthCopyTests(unittest.TestCase):
             {"id": "bah", "type": "basal", "deliveryType": "temp", "rate": 1, "duration": 600000,
              "time": "2026-03-27T15:00:00Z", "origin": self.HK},
         ])
-        self.assertEqual(sorted(out.treatments), ["basal:ba", "bolus:b", "food:f"])
+        self.assertEqual(sorted(out.treatments), ["basal:ba", "bolus:b"])  # food merged into the bolus
+        self.assertEqual((out.treatments["bolus:b"]["eventType"], out.treatments["bolus:b"]["carbs"]), ("Meal Bolus", 30))
         self.assertEqual(out.skipped["bolus/apple-health-copy"], 1)
 
     def test_apple_health_only_data_is_kept(self):
@@ -109,6 +110,42 @@ class AppleHealthCopyTests(unittest.TestCase):
              "time": "2026-03-27T18:00:00Z", "origin": self.HK},
         ])
         self.assertEqual(sorted(out.treatments), ["bolus:b", "bolus:bh", "food:fh"])
+
+
+class MealPairingTests(unittest.TestCase):
+    def test_carbs_and_bolus_become_meal_bolus(self):
+        out = conv([
+            {"id": "f", "type": "food", "name": "Lunch", "time": "2026-03-23T17:14:41Z",
+             "nutrition": {"carbohydrate": {"net": 30}, "estimatedAbsorptionDuration": 1800}},
+            {"id": "b", "type": "bolus", "subType": "normal", "normal": 3.57, "time": "2026-03-23T17:14:47Z"},
+            {"id": "a", "type": "bolus", "subType": "automated", "normal": 0.4, "time": "2026-03-23T17:15:00Z"},
+            {"id": "c", "type": "bolus", "subType": "normal", "normal": 1, "time": "2026-03-23T19:00:00Z"},
+        ])
+        self.assertNotIn("food:f", out.treatments)
+        meal = out.treatments["bolus:b"]
+        self.assertEqual((meal["eventType"], meal["carbs"], meal["insulin"], meal["absorptionTime"], meal["notes"]),
+                         ("Meal Bolus", 30, 3.57, 30, "Lunch"))
+        self.assertEqual(meal["created_at"], "2026-03-23T17:14:47.000Z")
+        self.assertTrue(out.treatments["bolus:a"]["automatic"])
+        self.assertNotIn("carbs", out.treatments["bolus:a"])
+        self.assertEqual(out.treatments["bolus:c"]["eventType"], "Correction Bolus")
+
+    def test_two_close_meals_pair_with_nearest_bolus(self):
+        out = conv([
+            {"id": "f1", "type": "food", "time": "2026-03-24T02:23:03Z", "nutrition": {"carbohydrate": {"net": 50}}},
+            {"id": "b1", "type": "bolus", "subType": "normal", "normal": 7.94, "time": "2026-03-24T02:23:16Z"},
+            {"id": "f2", "type": "food", "time": "2026-03-24T02:25:00Z", "nutrition": {"carbohydrate": {"net": 20}}},
+            {"id": "b2", "type": "bolus", "subType": "normal", "normal": 2, "time": "2026-03-24T02:25:05Z"},
+        ])
+        self.assertEqual((out.treatments["bolus:b1"]["carbs"], out.treatments["bolus:b2"]["carbs"]), (50, 20))
+        self.assertEqual(len(out.treatments), 2)
+
+    def test_carbs_far_from_bolus_stay_separate(self):
+        out = conv([
+            {"id": "f", "type": "food", "time": "2026-03-23T17:00:00Z", "nutrition": {"carbohydrate": {"net": 15}}},
+            {"id": "b", "type": "bolus", "subType": "normal", "normal": 2, "time": "2026-03-23T17:10:00Z"},
+        ])
+        self.assertEqual(sorted(d["eventType"] for d in out.treatments.values()), ["Carb Correction", "Correction Bolus"])
 
 
 class BolusTests(unittest.TestCase):

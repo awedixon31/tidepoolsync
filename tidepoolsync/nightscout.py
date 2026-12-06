@@ -73,6 +73,11 @@ class NightscoutClient:
     def delete_treatments(self, query: dict) -> int:
         return self._deleted(self._request("DELETE", "api/v1/treatments", params=query))
 
+    def delete_treatment(self, created_at: str, event_type: str, entered_by: str) -> int:
+        """Delete the treatment(s) we uploaded with exactly this time and event type."""
+        return self.delete_treatments({"find[created_at]": created_at, "find[eventType]": event_type,
+                                       "find[enteredBy]": entered_by})
+
     def delete_profile(self, profile_id: str) -> None:
         self._request("DELETE", "api/v1/profile/%s" % profile_id)
 

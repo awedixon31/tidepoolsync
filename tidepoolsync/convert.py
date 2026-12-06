@@ -171,6 +171,7 @@ class Converter:
             self._ketones(by_type.get("bloodKetone", []), out)
         if "profile" in self.features:
             out.pump_settings = [rec for _, rec in by_type.get("pumpSettings", [])]
+        _merge_meals(out)
         return out
 
     # CGM ---------------------------------------------------------------
@@ -472,6 +473,47 @@ class Converter:
             doc = self._base_treatment(rec, t, "Note")
             doc["notes"] = "Blood ketones: %.1f mmol/L" % value
             out.treatments["ketone:%s" % (rec.get("id") or doc["created_at"])] = doc
+
+
+# Carbs and the bolus taken for them within this many seconds are shown as one Meal Bolus.
+MEAL_PAIRING_SECONDS = 180
+
+
+def _merge_meals(out: "Converted") -> None:
+    """Join carbs with the bolus given for them into one Meal Bolus.
+
+    Pumps that don't report bolus calculator records (e.g. twiist) log a meal as separate carb and
+    bolus records a few seconds apart. Automated boluses are never paired with carbs.
+    """
+    carbs = [(k, d) for k, d in out.treatments.items()
+             if d["eventType"] == "Carb Correction" and d.get("carbs") and not d.get("insulin")]
+    boluses = [(k, d) for k, d in out.treatments.items()
+               if d["eventType"] in ("Correction Bolus", "Combo Bolus") and not d.get("carbs")
+               and not d.get("automatic") and d.get("insulin")]
+    if not carbs or not boluses:
+        return
+    pairs = []
+    for ck, cd in carbs:
+        ct = parse_time(cd["created_at"])
+        for bk, bd in boluses:
+            gap = abs((parse_time(bd["created_at"]) - ct).total_seconds())
+            if gap <= MEAL_PAIRING_SECONDS:
+                pairs.append((gap, ck, bk))
+    used = set()
+    for _, ck, bk in sorted(pairs):
+        if ck in used or bk in used:
+            continue
+        used.update((ck, bk))
+        meal, bolus = out.treatments.pop(ck), out.treatments[bk]
+        if bolus["eventType"] == "Correction Bolus":
+            bolus["eventType"] = "Meal Bolus"
+        for field_name in ("carbs", "fat", "protein", "absorptionTime"):
+            if meal.get(field_name):
+                bolus[field_name] = meal[field_name]
+        notes = [n for n in (meal.get("notes"), bolus.get("notes")) if n]
+        if notes:
+            bolus["notes"] = "; ".join(notes)
+        bolus["tidepool_food_id"] = meal.get("tidepool_id")
 
 
 HEALTHKIT = "com.apple.HealthKit"

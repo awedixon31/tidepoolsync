@@ -10,7 +10,7 @@ import tempfile
 from typing import Dict, List, Optional
 
 from .config import Config
-from .convert import Converter, parse_time, profile_signature, pump_settings_to_profile
+from .convert import Converter, ns_time, parse_time, profile_signature, pump_settings_to_profile
 from .nightscout import NightscoutClient
 from .tidepool import TidepoolClient
 
@@ -31,7 +31,7 @@ class State:
     def __init__(self, path: str) -> None:
         self.path = path
         self.last_sync: Optional[dt.datetime] = None
-        self.uploaded: Dict[str, List[str]] = {}  # key -> [created_at, hash]
+        self.uploaded: Dict[str, List[str]] = {}  # key -> [created_at, hash, eventType]
         if os.path.exists(path):
             with open(path) as f:
                 data = json.load(f)
@@ -100,7 +100,7 @@ class Syncer:
             log.info("Nothing to do: start %s is not before end %s", start, end)
             return {}
 
-        totals: Dict[str, int] = {"entries": 0, "treatments": 0, "profiles": 0, "unchanged": 0}
+        totals: Dict[str, int] = {"entries": 0, "treatments": 0, "profiles": 0, "unchanged": 0, "removed": 0}
         chunk = dt.timedelta(days=self.config.chunk_days)
         log.info("Syncing Tidepool data from %s to %s", start.isoformat(), end.isoformat())
 
@@ -140,16 +140,31 @@ class Syncer:
                 new_entries[key] = doc
 
         new_treatments: Dict[str, dict] = {}
+        # Nightscout keys treatments on (created_at, eventType). When a treatment we uploaded before
+        # now has a different time or type, or no longer exists (e.g. carbs merged into a Meal Bolus),
+        # its old copy has to be deleted or Nightscout would count it twice.
+        stale: List[tuple] = []
         for key, doc in conv.treatments.items():
             prev = self.state.uploaded.get("t:" + key)
             if prev and prev[1] == _hash(doc):
                 unchanged += 1
             else:
                 new_treatments[key] = doc
+                if prev and len(prev) > 2 and (prev[0], prev[2]) != (doc["created_at"], doc["eventType"]):
+                    stale.append((prev[0], prev[2]))
+        lo, hi = ns_time(start), ns_time(end)
+        for skey, prev in self.state.uploaded.items():
+            if (skey.startswith("t:") and len(prev) > 2 and skey[2:] not in conv.treatments
+                    and lo <= prev[0] < hi):
+                stale.append((prev[0], prev[2]))
+        current = {(d["created_at"], d["eventType"]) for d in conv.treatments.values()}
+        stale = [s for s in dict.fromkeys(stale) if s not in current]
 
         if self.dry_run:
             for doc in list(new_entries.values())[:3] + list(new_treatments.values())[:5]:
                 log.info("[dry run] would upload %s", json.dumps(doc))
+            for created_at, event_type in stale[:5]:
+                log.info("[dry run] would remove outdated %s at %s", event_type, created_at)
         else:
             if new_entries:
                 self.nightscout.upload_entries(list(new_entries.values()))
@@ -158,11 +173,18 @@ class Syncer:
             if new_treatments:
                 self.nightscout.upload_treatments(list(new_treatments.values()))
                 for key, doc in new_treatments.items():
-                    self.state.uploaded["t:" + key] = [doc["created_at"], _hash(doc)]
+                    self.state.uploaded["t:" + key] = [doc["created_at"], _hash(doc), doc["eventType"]]
+            for created_at, event_type in stale:
+                log.info("Removing outdated %s at %s", event_type, created_at)
+                self.nightscout.delete_treatment(created_at, event_type, self.config.entered_by)
+            for skey in [k for k, v in self.state.uploaded.items()
+                         if k.startswith("t:") and k[2:] not in conv.treatments and len(v) > 2
+                         and lo <= v[0] < hi]:
+                del self.state.uploaded[skey]
 
         profiles = self._sync_profiles(conv.pump_settings) if conv.pump_settings else 0
         return {"entries": len(new_entries), "treatments": len(new_treatments), "profiles": profiles,
-                "unchanged": unchanged}
+                "unchanged": unchanged, "removed": 0 if self.dry_run else len(stale)}
 
     # ------------------------------------------------------------ profiles
 

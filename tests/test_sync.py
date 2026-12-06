@@ -75,7 +75,10 @@ class FakeServer:
                 if path == "/ns/api/v1/entries":
                     outer.entries.extend(docs)
                 elif path == "/ns/api/v1/treatments":
-                    outer.treatments.extend(docs)
+                    for d in docs:  # Nightscout upserts on (created_at, eventType)
+                        outer.treatments = [t for t in outer.treatments
+                                            if (t["created_at"], t["eventType"]) != (d["created_at"], d["eventType"])]
+                        outer.treatments.append(d)
                 elif path == "/ns/api/v1/profile":
                     docs.setdefault("_id", "p%d" % len(outer.profiles))
                     outer.profiles.append(docs)
@@ -138,6 +141,10 @@ class FakeServer:
                 and ("find[type]" not in q or e.get("type") == q["find[type]"][0])]
 
     def match_treatments(self, q):
+        if "find[created_at]" in q:
+            lo = hi = q["find[created_at]"][0]
+            return [t for t in self.treatments if t.get("enteredBy") == q["find[enteredBy]"][0]
+                    and t["created_at"] == lo and t.get("eventType") == q["find[eventType]"][0]]
         lo, hi = q["find[created_at][$gte]"][0], q.get("find[created_at][$lt]", ["9999"])[0]
         return [t for t in self.treatments
                 if t.get("enteredBy") == q["find[enteredBy]"][0] and lo <= t["created_at"] < hi
@@ -221,6 +228,26 @@ class SyncTests(unittest.TestCase):
         self.assertEqual((self.server.entries, self.server.treatments, self.server.profiles), ([], [], []))
         self.assertFalse(os.path.exists(self.config.state_file))
 
+
+    def test_changed_treatment_replaces_old_copy(self):
+        # First run: the carbs reached Tidepool but the bolus hasn't yet.
+        meal = {"id": "f9", "type": "food", "nutrition": {"carbohydrate": {"net": 40}},
+                "time": "2024-03-02T08:00:00.000Z"}
+        bolus = {"id": "b9", "type": "bolus", "subType": "normal", "normal": 4, "time": "2024-03-02T08:00:10.000Z"}
+        TIDEPOOL_DATA.append(meal)
+        try:
+            start, end = dt.datetime(2024, 3, 2, tzinfo=dt.timezone.utc), dt.datetime(2024, 3, 3, tzinfo=dt.timezone.utc)
+            self.syncer().run(start, end)
+            self.assertIn("Carb Correction", [t["eventType"] for t in self.server.treatments])
+            TIDEPOOL_DATA.append(bolus)
+            totals = self.syncer().run(start, end)
+        finally:
+            TIDEPOOL_DATA.remove(meal)
+            if bolus in TIDEPOOL_DATA:
+                TIDEPOOL_DATA.remove(bolus)
+        events = [(t["eventType"], t.get("carbs"), t.get("insulin")) for t in self.server.treatments]
+        self.assertEqual(events, [("Meal Bolus", 40, 4)])
+        self.assertEqual(totals["removed"], 1)
 
     def test_wipe(self):
         from tidepoolsync.wipe import Wiper

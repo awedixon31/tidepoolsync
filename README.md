@@ -16,11 +16,11 @@ Each kind of Tidepool data, what it becomes in Nightscout, the `SYNC_FEATURES` n
 | CGM readings (`cbg`) | The glucose line: `sgv` entries, with `direction` and `delta` from the device's trend (or calculated) | `cgm` | `cgm` |
 | Fingersticks (`smbg`) | A red calibration dot (`mbg` entry) and a `BG Check` treatment. CGM readings that came back into Tidepool through Apple Health as fingersticks are recognised and skipped | `bg` | `bg` |
 | CGM calibrations | `BG Check`, noted "CGM calibration" | `events` | `bg` |
-| Boluses (`bolus` + `wizard`) | `Meal Bolus` (with carbs and BG from the bolus calculator), `Correction Bolus`, or `Combo Bolus` for extended/dual-wave. Automated boluses are flagged `automatic`, interrupted ones are noted | `bolus` | `bolus` |
+| Boluses (`bolus` + `wizard`) | `Meal Bolus` when there are carbs (from the bolus calculator, or a food entry within 3 minutes), otherwise `Correction Bolus`. `Combo Bolus` for extended/dual-wave. Automated boluses are flagged `automatic` and never paired with carbs; interrupted ones are noted | `bolus` | `bolus` |
 | Bolus calculator with carbs but no bolus | `Carb Correction` | `bolus` | `carbs` |
-| Food (`food`) | `Carb Correction`, with fat, protein and absorption time if present | `carbs` | `carbs` |
+| Food (`food`) | Carbs eaten with a bolus (taken within 3 minutes) are added to that bolus, making it a `Meal Bolus`, as one treatment. Otherwise a `Carb Correction`. Fat, protein and absorption time are kept | `carbs` | `carbs` (and `bolus` for Meal Boluses) |
 | Basal (`basal`) | `Temp Basal` for every scheduled, temp, automated and suspended segment | `basal` | `basal` |
-| Pen and injection insulin (`insulin`) | `Correction Bolus`, noted "Injection" | `insulin` | `bolus` (removes pump correction boluses too) |
+| Pen and injection insulin (`insulin`) | `Correction Bolus` (or `Meal Bolus` with carbs logged alongside), noted "Injection" | `insulin` | `bolus` (removes pump correction boluses too) |
 | Reservoir change | `Insulin Change` | `events` | `events` |
 | Cannula prime / tubing prime | `Site Change` / `Note` | `events` | `events` |
 | Pump suspended / resumed | `Suspend Pump` / `Resume Pump` | `events` | `events` |
@@ -175,8 +175,8 @@ Give one name or several separated by commas. Leave it out to delete everything.
 | `all` (default) | Everything in this table |
 | `cgm` | CGM readings (`sgv` entries) |
 | `bg` | Fingersticks and calibrations: `mbg` entries and `BG Check` treatments |
-| `bolus` | `Meal Bolus`, `Correction Bolus` (pump and pen), `Combo Bolus` |
-| `carbs` | `Carb Correction` |
+| `bolus` | `Meal Bolus` (including its carbs), `Correction Bolus` (pump and pen), `Combo Bolus` |
+| `carbs` | `Carb Correction` (carbs eaten without a bolus) |
 | `basal` | `Temp Basal` |
 | `overrides` | `Temporary Override` |
 | `events` | `Insulin Change`, `Site Change`, `Suspend Pump`, `Resume Pump`, `Note` (alarms, tubing primes, ketones) |
@@ -230,6 +230,11 @@ that reaches Tidepool late is still picked up. A small state file
 again. Nightscout also matches incoming entries and treatments on their timestamp and type, and
 overwrites a match instead of adding a duplicate. That makes overlapping runs and re-running a
 backfill safe.
+
+Sometimes a treatment changes after it was uploaded. For example, carbs reach Tidepool a few minutes
+before their bolus, so they're first uploaded as a `Carb Correction` and then become part of a
+`Meal Bolus`. When that happens within `LOOKBACK_HOURS`, the outdated copy is removed from
+Nightscout so nothing is counted twice. For older data, use `--wipe` and re-sync that period.
 
 ## Notes
 
