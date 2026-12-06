@@ -57,6 +57,8 @@ def main(argv=None) -> int:
                         "activity, profiles, entries, treatments, or an event type such as 'Temp Basal'. "
                         "Limit the dates with --since/--until")
     p.add_argument("--yes", action="store_true", help="with --wipe: don't ask for confirmation")
+    p.add_argument("--status-page", action="store_true",
+                   help="serve a small status page on $PORT (for a Heroku web dyno next to the worker)")
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     p.add_argument("--version", action="version", version="%(prog)s " + __version__)
     args = p.parse_args(argv)
@@ -68,6 +70,10 @@ def main(argv=None) -> int:
     if args.setup:
         interactive_setup()
     config = Config.from_env()
+    if args.status_page:
+        from .status import serve
+        serve(config)
+        return 0
     if args.setup or args.check:
         ok = check(config)
         if ok and args.setup:

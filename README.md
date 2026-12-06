@@ -67,6 +67,35 @@ so restarts don't lose or duplicate data. A backfill interrupted by a restart re
 way. The app uses a `basic` dyno by default; on an Eco plan you can switch it with
 `heroku ps:type worker=eco`.
 
+### Status page (optional)
+
+The sync runs as a `worker` dyno, which has no web page, so Heroku's dashboard says "No web dynos
+present" and **Open app** shows an error. Both are normal. If you'd like a page that shows whether
+syncing is working, turn on the small `web` dyno:
+
+```sh
+heroku ps:scale web=1:eco --app your-app-name     # or web=1:basic
+```
+
+**Open app** then shows how old the newest data is in Tidepool and in Nightscout, and what that means:
+
+| Status | Meaning | What to do |
+|---|---|---|
+| 🟢 **Syncing** | Both are recent | Nothing |
+| 🔴 **Sync stuck** | Tidepool has data that's more than `STATUS_STUCK_MINUTES` (default 20) newer than Nightscout's, so the sync isn't getting it across | Check the worker's logs, or restart it: `heroku restart worker` |
+| 🟠 **Waiting for pump data** | Nothing new in Tidepool for `STATUS_STALE_MINUTES` (default 60). The sync is fine | Check that your phone and pump app are uploading |
+| 🔴 **Can't reach Tidepool / Nightscout** | The page's own check failed, so the sync is very likely failing too | Check the login config vars and that Nightscout is up, then the logs |
+
+It only reads from Tidepool and Nightscout and never writes anything, and it shows no glucose values or
+other health data. It checks at most once a minute and the page refreshes itself every minute.
+`/status.json` returns the same as JSON, with HTTP 503 for the two red states, so you can point an
+uptime monitor at it. Tidepool's newest data is normally about 15–25 minutes old, because that's how
+long pump data takes to get there.
+
+It's a second dyno with its own cost. An `eco` dyno is cheapest but sleeps after 30 minutes without
+visitors, so the dashboard shows it as sleeping and the page takes a few seconds to wake up. That
+doesn't affect syncing. A `basic` dyno always shows as awake. Turn it off with `heroku ps:scale web=0`.
+
 ## Run it on your own computer
 
 You need Python 3.9 or newer.
@@ -124,6 +153,7 @@ syncs once and exits.
 | `--check` | Test the Tidepool login and that your Nightscout credentials can write data, then exit |
 | `--wipe [WHAT]` | Delete what tidepoolsync uploaded to Nightscout, then exit: everything, or only `WHAT` (e.g. `basal` or `"cgm, BG Check"`). Limit the dates with `--since`/`--until`. Shows what it found and asks you to type `delete` first. See [Undoing a sync](#undoing-a-sync) |
 | `--yes` | With `--wipe`: skip the confirmation (needed on Heroku, where there's no keyboard) |
+| `--status-page` | Serve the [status page](#status-page-optional) on `$PORT` (default 8000) instead of syncing |
 | `-v`, `--verbose` | Debug logging, including which Tidepool records were skipped and why |
 | `--version` | Print the version |
 | `-h`, `--help` | List the options |
@@ -219,6 +249,8 @@ required ones for you.
 | `PROFILE_CARBS_HR` | `20` | Carb absorption rate for profiles |
 | `PROFILE_DELAY` | `20` | Carb absorption delay for profiles |
 | `PROFILE_TIMEZONE` | `TZ` | Timezone for profiles, e.g. `America/Denver` |
+| `STATUS_STALE_MINUTES` | `60` | The [status page](#status-page-optional) shows "Waiting for pump data" after this many minutes without new data in Tidepool |
+| `STATUS_STUCK_MINUTES` | `20` | The status page shows "Sync stuck" when Tidepool's newest data is this many minutes ahead of Nightscout's |
 | `ENTERED_BY` | `tidepoolsync` | Name shown as `enteredBy` / `device` in Nightscout |
 | `NS_SKIP_TLS_VERIFY` | `false` | Accept a self-signed certificate on your Nightscout site |
 

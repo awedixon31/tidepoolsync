@@ -41,6 +41,7 @@ TIDEPOOL_DATA = [
 class FakeServer:
     def __init__(self):
         self.entries, self.treatments, self.profiles, self.logins, self.data_calls = [], [], [], 0, []
+        self.reject_next_with = None
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -90,6 +91,9 @@ class FakeServer:
                 if u.path == "/tp/data/u123":
                     if self.headers.get("x-tidepool-session-token") != TOKEN:
                         return self._send(401, {})
+                    if outer.reject_next_with:
+                        code, outer.reject_next_with = outer.reject_next_with, None
+                        return self._send(code, {"code": "data_cant_view"})
                     start, end = parse_time(q["startDate"][0]), parse_time(q["endDate"][0])
                     types = q["type"][0].split(",")
                     outer.data_calls.append((start, end))
@@ -248,6 +252,15 @@ class SyncTests(unittest.TestCase):
         events = [(t["eventType"], t.get("carbs"), t.get("insulin")) for t in self.server.treatments]
         self.assertEqual(events, [("Meal Bolus", 40, 4)])
         self.assertEqual(totals["removed"], 1)
+
+    def test_relogin_after_403(self):
+        start = dt.datetime(2024, 3, 1, tzinfo=dt.timezone.utc)
+        syncer = self.syncer()
+        syncer.run(start, start + dt.timedelta(days=1))
+        self.assertEqual(self.server.logins, 1)
+        self.server.reject_next_with = 403  # stale session
+        syncer.run(start, start + dt.timedelta(days=1))
+        self.assertEqual(self.server.logins, 2)
 
     def test_wipe(self):
         from tidepoolsync.wipe import Wiper

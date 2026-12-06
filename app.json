@@ -5,7 +5,8 @@
   "keywords": ["nightscout", "tidepool", "diabetes", "cgm"],
   "buildpacks": [{ "url": "heroku/python" }],
   "formation": {
-    "worker": { "quantity": 1, "size": "basic" }
+    "worker": { "quantity": 1, "size": "basic" },
+    "web": { "quantity": 0, "size": "basic" }
   },
   "env": {
     "TIDEPOOL_EMAIL": { "description": "Email address you log in to Tidepool with." },
@@ -27,6 +28,11 @@
     },
     "PROFILE_TIMEZONE": {
       "description": "Optional timezone for Nightscout profiles, e.g. America/Denver.",
+      "required": false
+    },
+    "STATUS_STALE_MINUTES": {
+      "description": "Optional: the status page shows 'Waiting for pump data' after this many minutes without new data in Tidepool.",
+      "value": "60",
       "required": false
     },
     "PYTHONUNBUFFERED": {

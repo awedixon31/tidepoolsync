@@ -64,8 +64,10 @@ class TidepoolClient:
         for attempt in range(2):
             r = self.session.get(self.base_url + path, params=params,
                                  headers={SESSION_HEADER: self._token}, timeout=self.timeout)
-            if r.status_code == 401 and attempt == 0:
-                log.info("Tidepool session expired, logging in again")
+            # An expired or revoked session usually gets 401, but Tidepool sometimes answers 403
+            # ("user is not authorized to view data") instead. A fresh login fixes both.
+            if r.status_code in (401, 403) and attempt == 0:
+                log.info("Tidepool rejected the session (%s), logging in again", r.status_code)
                 self.login()
                 continue
             if r.status_code != 200:
