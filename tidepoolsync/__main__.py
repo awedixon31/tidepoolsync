@@ -18,7 +18,7 @@ from .nightscout import NightscoutClient
 from .setup import check, interactive_setup
 from .sync import Syncer, utcnow
 from .tidepool import TidepoolClient
-from .wipe import Wiper
+from .wipe import Wiper, parse_selection
 
 log = logging.getLogger("tidepoolsync")
 
@@ -51,8 +51,11 @@ def main(argv=None) -> int:
     p.add_argument("--setup", action="store_true", help="interactively create .env, then check the connection")
     p.add_argument("--check", action="store_true", help="test the Tidepool and Nightscout logins, then exit")
     p.add_argument("--dry-run", action="store_true", help="fetch and convert, but do not write to Nightscout")
-    p.add_argument("--wipe", action="store_true",
-                   help="delete everything tidepoolsync uploaded to Nightscout (limit with --since/--until), then exit")
+    p.add_argument("--wipe", nargs="?", const="all", metavar="WHAT",
+                   help="delete what tidepoolsync uploaded to Nightscout, then exit. WHAT is a comma separated "
+                        "list (default all): cgm, bg, bolus, carbs, basal, overrides, events, exercise, "
+                        "profiles, entries, treatments, or an event type such as 'Temp Basal'. "
+                        "Limit the dates with --since/--until")
     p.add_argument("--yes", action="store_true", help="with --wipe: don't ask for confirmation")
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     p.add_argument("--version", action="version", version="%(prog)s " + __version__)
@@ -71,6 +74,10 @@ def main(argv=None) -> int:
             print("\nAll set. Start syncing with:  tidepoolsync --loop   (or --all to backfill history first)")
         return 0 if ok else 1
     if args.wipe:
+        try:
+            selection = parse_selection(args.wipe)
+        except ValueError as e:
+            p.error("--wipe: %s" % e)
         if args.loop or args.all:
             p.error("--wipe can't be combined with --loop or --all")
         if args.since and args.until and args.since >= args.until:
@@ -78,7 +85,8 @@ def main(argv=None) -> int:
         nightscout = NightscoutClient(config.ns_url, config.ns_api_secret, config.ns_token,
                                       verify=not config.ns_skip_tls_verify)
         confirm = None if args.yes else _confirm_wipe
-        Wiper(config, nightscout).run(args.since, args.until, dry_run=args.dry_run, confirm=confirm)
+        Wiper(config, nightscout).run(args.since, args.until, dry_run=args.dry_run, confirm=confirm,
+                                      selection=selection)
         return 0
     tidepool = TidepoolClient(config.tidepool_url, config.tidepool_email, config.tidepool_password,
                               config.tidepool_user_id)

@@ -112,7 +112,7 @@ syncs once and exits.
 | `--dry-run` | Fetch and convert, but write nothing to Nightscout. Logs the first few records it would upload |
 | `--setup` | Ask for your Tidepool and Nightscout details, save them to `.env`, then run `--check` |
 | `--check` | Test the Tidepool login and that your Nightscout credentials can write data, then exit |
-| `--wipe` | Delete everything tidepoolsync uploaded to Nightscout (CGM entries, treatments, profiles), then exit. Limit it with `--since`/`--until`. Shows what it found and asks you to type `delete` first. See [Undoing a sync](#undoing-a-sync) |
+| `--wipe [WHAT]` | Delete what tidepoolsync uploaded to Nightscout, then exit: everything, or only `WHAT` (e.g. `basal` or `"cgm, BG Check"`). Limit the dates with `--since`/`--until`. Shows what it found and asks you to type `delete` first. See [Undoing a sync](#undoing-a-sync) |
 | `--yes` | With `--wipe`: skip the confirmation (needed on Heroku, where there's no keyboard) |
 | `-v`, `--verbose` | Debug logging, including which Tidepool records were skipped and why |
 | `--version` | Print the version |
@@ -140,8 +140,27 @@ If a sync put something in Nightscout you don't want, wipe it and sync again:
 ./run.sh --wipe --dry-run                                # show what would be deleted
 ./run.sh --wipe                                          # delete everything tidepoolsync uploaded
 ./run.sh --wipe --since 2026-02-20 --until 2026-02-23    # only that period (UTC)
+./run.sh --wipe bg                                       # only fingersticks / BG Checks
+./run.sh --wipe "basal, Site Change" --since 2026-02-20  # several kinds, from a date
 heroku run --app your-app-name -- python -m tidepoolsync --wipe --yes
 ```
+
+`WHAT` is a comma separated list of any of these (put it in quotes if it has spaces):
+
+| Name | Deletes |
+|---|---|
+| `all` (default) | Everything below, plus profiles |
+| `cgm` | CGM readings (`sgv` entries) |
+| `bg` | Fingersticks: `mbg` entries and `BG Check` treatments |
+| `bolus` | `Meal Bolus`, `Correction Bolus` (includes pen injections), `Combo Bolus` |
+| `carbs` | `Carb Correction` |
+| `basal` | `Temp Basal` |
+| `overrides` | `Temporary Override` |
+| `events` | `Insulin Change`, `Site Change`, `Suspend Pump`, `Resume Pump`, `Note` (alarms, ketones, tubing primes) |
+| `exercise` | `Exercise` |
+| `profiles` | Profiles created from your pump settings |
+| `entries` / `treatments` | All entries / all treatments |
+| any event type | That exact Nightscout event type, e.g. `Temp Basal` or `Site Change` (any capitalisation) |
 
 Only records tidepoolsync created are touched: entries whose `device`, and treatments and profiles
 whose `enteredBy`, is `ENTERED_BY` (default `tidepoolsync`). Data from Loop, xDrip, tconnectsync

@@ -134,12 +134,14 @@ class FakeServer:
 
     def match_entries(self, q):
         lo, hi = int(q["find[date][$gte]"][0]), int(q.get("find[date][$lt]", [2 ** 62])[0])
-        return [e for e in self.entries if e.get("device") == q["find[device]"][0] and lo <= e["date"] < hi]
+        return [e for e in self.entries if e.get("device") == q["find[device]"][0] and lo <= e["date"] < hi
+                and ("find[type]" not in q or e.get("type") == q["find[type]"][0])]
 
     def match_treatments(self, q):
         lo, hi = q["find[created_at][$gte]"][0], q.get("find[created_at][$lt]", ["9999"])[0]
         return [t for t in self.treatments
-                if t.get("enteredBy") == q["find[enteredBy]"][0] and lo <= t["created_at"] < hi]
+                if t.get("enteredBy") == q["find[enteredBy]"][0] and lo <= t["created_at"] < hi
+                and ("find[eventType]" not in q or t.get("eventType") == q["find[eventType]"][0])]
 
     def close(self):
         self.httpd.shutdown()
@@ -246,6 +248,35 @@ class SyncTests(unittest.TestCase):
         self.assertEqual([e["device"] for e in self.server.entries], ["xDrip"])
         self.assertEqual([t["enteredBy"] for t in self.server.treatments], ["Loop"])
         self.assertEqual(self.server.profiles, [])
+
+
+    def test_wipe_selected_kinds(self):
+        from tidepoolsync.wipe import Wiper, parse_selection
+        self.syncer().run(dt.datetime(2024, 3, 1, tzinfo=dt.timezone.utc),
+                          dt.datetime(2024, 3, 6, tzinfo=dt.timezone.utc))
+        wiper = Wiper(self.config, NightscoutClient(self.config.ns_url, api_secret=SECRET))
+        yes = lambda s: True  # noqa: E731
+
+        n = wiper.run(selection=parse_selection("temp basal"), confirm=yes)
+        self.assertEqual(n, {"entries": 0, "treatments": 1, "profiles": 0})
+        self.assertEqual([t["eventType"] for t in self.server.treatments], ["Meal Bolus"])
+
+        n = wiper.run(selection=parse_selection("cgm, profiles"), confirm=yes)
+        self.assertEqual(n, {"entries": 3, "treatments": 0, "profiles": 1})
+        self.assertEqual(len(self.server.treatments), 1)
+
+    def test_parse_selection(self):
+        from tidepoolsync.wipe import EVENT_TYPES, parse_selection
+        everything = parse_selection(None)
+        self.assertTrue(everything.everything)
+        bg = parse_selection("bg")
+        self.assertEqual((bg.entry_types, bg.event_types, bg.profiles), ({"mbg"}, {"BG Check"}, False))
+        mixed = parse_selection("basal,Site Change , bolus")
+        self.assertEqual(mixed.event_types, {"Temp Basal", "Site Change", "Meal Bolus", "Correction Bolus",
+                                             "Combo Bolus"})
+        self.assertEqual(parse_selection("treatments").event_types, set(EVENT_TYPES))
+        with self.assertRaises(ValueError):
+            parse_selection("basl")
 
 
 if __name__ == "__main__":
